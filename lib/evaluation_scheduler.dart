@@ -5,477 +5,293 @@ import 'package:timezone/data/latest.dart' as tz;
 import 'dart:convert';
 import 'evaluation_service.dart';
 import 'notification_service.dart';
+// optional mais conseillé pour éviter les doublons si votre app peut replanifier plusieurs fois dans la journée
+import 'package:shared_preferences/shared_preferences.dart';
 
 class EvaluationScheduler {
-  static const String _dailyCheckChannelId = 'evaluation_daily_check';
-  static const String _reminderChannelId = 'evaluation_reminders';
+  // === Canaux & IDs dédiés au digest quotidien ===
+  static const String _dailyDigestChannelId = 'evaluation_daily_digest';
+  static const int _dailyDigestNotificationId = 9100; // unique / jour
 
-  // IDs de notifications pour éviter les conflits
-  static const int dailyCheckNotificationId = 1000;
-  static const int reminder24hBaseId = 2000; // 2000-2999 pour rappels 24h
-  static const int reminder48hBaseId = 3000; // 3000-3999 pour rappels 48h
-  static const int reminder72hBaseId = 4000; // 4000-4999 pour rappels 72h
+  // Heure fixe du digest (18:00)
+  static const int _digestHour = 18;
+  static const int _digestMinute = 0;
 
-  // Initialiser le système de rappels
+  // ---------- PUBLIC API ----------
+
+  /// À appeler au démarrage de l’app (main) ET après login.
   static Future<void> initialize() async {
-    print('📅 Initialisation du système de rappels d\'évaluations...');
-
-    try {
-      // Initialiser les fuseaux horaires
-      tz.initializeTimeZones();
-
-      // Créer les canaux de notification spécifiques
-      await _createNotificationChannels();
-
-      // Programmer le check quotidien à 18h
-      await scheduleDailyEvaluationCheck();
-
-      print('✅ Système de rappels initialisé avec succès');
-    } catch (e) {
-      print('❌ Erreur initialisation rappels: $e');
-    }
+    tz.initializeTimeZones();
+    await _createNotificationChannels();
+    // Rien d’automatique ici: on planifie explicitement le digest du jour avec `scheduleOrUpdateTodayDigest(...)`.
   }
 
-  // Créer les canaux de notification pour Android
+  /// À appeler après login / refresh de session (idéalement chaque jour)
+  /// - Récupère les évaluations à 3 jours
+  /// - Construit le digest
+  /// - Programme une seule notification aujourd’hui à 18:00 (ou demain si 18:00 est passé)
+  static Future<void> scheduleOrUpdateTodayDigest({
+    required dynamic webViewController,
+    required int userId,
+    String? userFirstName, // optionnel pour le "Bonsoir ..."
+  }) async {
+    final FlutterLocalNotificationsPlugin notifications =
+        FlutterLocalNotificationsPlugin();
+
+    // Idempotence soft: si déjà programmé pour aujourd’hui, on remplace proprement
+    await notifications.cancel(_dailyDigestNotificationId);
+
+    // Récup data (J+1..J+3)
+    final evaluationsData = await EvaluationService.fetchEvaluationsViaWebView(
+      webViewController,
+      userId: userId,
+      daysAhead: 3, // <= 3 jours suffisent pour le digest
+    );
+
+    if (evaluationsData == null) {
+      debugPrint('❌ Impossible de récupérer les évaluations pour le digest.');
+      return;
+    }
+
+    final evaluations = EvaluationService.parseEvaluations(evaluationsData);
+    final filtered =
+        evaluations.where((e) => e.daysUntil >= 1 && e.daysUntil <= 3).toList();
+
+    // Construit le digest (title, body court affiché, bigText complet)
+    final digest = _buildDigest(
+      userFirstName: userFirstName,
+      evaluations: filtered,
+    );
+
+    if (digest.body == null || digest.body!.trim().isEmpty) {
+      debugPrint(
+          'ℹ️ Aucun contenu de digest pour aujourd’hui (pas d’évaluations J+1..J+3).');
+      return;
+    }
+
+    // Évite double envoi dans la journée si votre flux peut rappeler cette méthode plusieurs fois
+    await _guardOnePerDay();
+
+    // Calcule 18:00 local aujourd’hui (ou demain si passé)
+    final now = tz.TZDateTime.now(tz.local);
+    tz.TZDateTime scheduledDate = tz.TZDateTime(
+      tz.local,
+      now.year,
+      now.month,
+      now.day,
+      _digestHour,
+      _digestMinute,
+      0,
+    );
+    if (scheduledDate.isBefore(now)) {
+      scheduledDate = scheduledDate.add(const Duration(days: 1));
+    }
+
+    // Programme UNE notif pour 18:00
+    await notifications.zonedSchedule(
+      _dailyDigestNotificationId,
+      digest.title,
+      digest.body,
+      scheduledDate,
+      NotificationDetails(
+        android: AndroidNotificationDetails(
+          _dailyDigestChannelId,
+          'Digest quotidien évaluations',
+          channelDescription: 'Récap unique à 18h: J+1 / J+2 / J+3',
+          importance: digest.isCritical ? Importance.max : Importance.high,
+          priority: digest.isCritical ? Priority.max : Priority.high,
+          icon: '@mipmap/ic_launcher',
+          color: Colors.blue,
+          enableVibration: true,
+          playSound: true,
+          styleInformation: BigTextStyleInformation(
+            digest.bigText ?? digest.body ?? '',
+            summaryText: 'OuiBuddy · Digest du jour',
+            contentTitle: digest.title,
+          ),
+        ),
+        iOS: DarwinNotificationDetails(
+          presentAlert: true,
+          presentBadge: true,
+          presentSound: true,
+          sound: 'default',
+          subtitle: 'OuiBuddy',
+          threadIdentifier: 'evaluation_daily_digest',
+          interruptionLevel: digest.isCritical
+              ? InterruptionLevel.critical
+              : InterruptionLevel.active,
+        ),
+      ),
+      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      uiLocalNotificationDateInterpretation:
+          UILocalNotificationDateInterpretation.absoluteTime,
+      payload: json.encode({
+        'type': 'evaluation_daily_digest',
+        'scheduled_at': scheduledDate.toIso8601String(),
+        'range_days': '1-3',
+      }),
+    );
+
+    debugPrint(
+        '✅ Digest 18h programmé pour: $scheduledDate (${filtered.length} évals J+1..J+3)');
+  }
+
+  /// Optionnel: annule le digest programmé (utile pour déconnexion)
+  static Future<void> cancelDailyDigest() async {
+    final FlutterLocalNotificationsPlugin notifications =
+        FlutterLocalNotificationsPlugin();
+    await notifications.cancel(_dailyDigestNotificationId);
+  }
+
+  // ---------- IMPLÉMENTATION ----------
+
   static Future<void> _createNotificationChannels() async {
     final FlutterLocalNotificationsPlugin notifications =
-    FlutterLocalNotificationsPlugin();
+        FlutterLocalNotificationsPlugin();
+    final AndroidFlutterLocalNotificationsPlugin? android =
+        notifications.resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>();
 
-    final AndroidFlutterLocalNotificationsPlugin? androidImplementation =
-    notifications.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
-
-    if (androidImplementation != null) {
-      // Canal pour le check quotidien
-      await androidImplementation.createNotificationChannel(
+    if (android != null) {
+      await android.createNotificationChannel(
         const AndroidNotificationChannel(
-          _dailyCheckChannelId,
-          'Vérification quotidienne',
-          description: 'Vérification quotidienne des évaluations à venir',
-          importance: Importance.low,
-          enableVibration: false,
-          playSound: false,
-        ),
-      );
-
-      // Canal pour les rappels d'évaluations
-      await androidImplementation.createNotificationChannel(
-        const AndroidNotificationChannel(
-          _reminderChannelId,
-          'Rappels évaluations',
-          description: 'Rappels des évaluations dans 24h, 48h et 72h',
+          _dailyDigestChannelId,
+          'Digest quotidien évaluations',
+          description: 'Notification unique à 18h avec J+1/J+2/J+3',
           importance: Importance.high,
           enableVibration: true,
           playSound: true,
         ),
       );
-
-      print('📺 Canaux de notification créés');
+      debugPrint('📺 Canal digest quotidien créé');
     }
   }
 
-  // Programmer le check quotidien à 18h
-  static Future<void> scheduleDailyEvaluationCheck() async {
-    final FlutterLocalNotificationsPlugin notifications =
-    FlutterLocalNotificationsPlugin();
-
+  // Empêche d’empiler plusieurs digests la même journée si la méthode est rappelée
+  static Future<void> _guardOnePerDay() async {
     try {
-      // Annuler l'ancien check quotidien s'il existe
-      await notifications.cancel(dailyCheckNotificationId);
-
-      // Calculer la prochaine occurrence de 18h
-      final now = tz.TZDateTime.now(tz.local);
-      tz.TZDateTime scheduledDate = tz.TZDateTime(
-        tz.local,
-        now.year,
-        now.month,
-        now.day,
-        18, // 18h
-        0,  // 0 minutes
-      );
-
-      // Si 18h est déjà passé aujourd'hui, programmer pour demain
-      if (scheduledDate.isBefore(now)) {
-        scheduledDate = scheduledDate.add(const Duration(days: 1));
-      }
-
-      print('⏰ Programmation check quotidien pour: $scheduledDate');
-
-      await notifications.zonedSchedule(
-        dailyCheckNotificationId,
-        '🔍 Vérification quotidienne',
-        'Recherche de nouvelles évaluations...',
-        scheduledDate,
-        const NotificationDetails(
-          android: AndroidNotificationDetails(
-            _dailyCheckChannelId,
-            'Vérification quotidienne',
-            channelDescription: 'Vérification quotidienne des évaluations',
-            importance: Importance.low,
-            priority: Priority.low,
-            ongoing: false,
-            autoCancel: true,
-          ),
-          iOS: DarwinNotificationDetails(
-            presentAlert: false, // Pas d'alerte pour la vérification
-            presentBadge: false,
-            presentSound: false,
-          ),
-        ),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-        UILocalNotificationDateInterpretation.absoluteTime,
-        matchDateTimeComponents: DateTimeComponents.time, // Répéter chaque jour
-        payload: json.encode({
-          'type': 'daily_check',
-          'scheduled_at': scheduledDate.toIso8601String(),
-        }),
-      );
-
-      print('✅ Check quotidien programmé pour tous les jours à 18h');
-    } catch (e) {
-      print('❌ Erreur programmation check quotidien: $e');
-    }
-  }
-
-  // Effectuer le check quotidien des évaluations
-  static Future<void> performDailyEvaluationCheck(
-      dynamic webViewController,
-      int? userId,
-      ) async {
-    print('🔍 === DÉBUT CHECK QUOTIDIEN ÉVALUATIONS ===');
-
-    try {
-      if (userId == null) {
-        print('⚠️ Pas d\'utilisateur connecté pour le check');
+      final sp = await SharedPreferences.getInstance();
+      final today = DateTime.now();
+      final key = 'digest_scheduled_${today.year}-${today.month}-${today.day}';
+      if (sp.getBool(key) == true) {
+        // déjà planifié aujourd’hui → on laisse passer (car on cancel + replanifie dans la même méthode)
         return;
       }
-
-      // Récupérer les évaluations via WebView
-      final evaluationsData = await EvaluationService.fetchEvaluationsViaWebView(
-        webViewController,
-        userId: userId,
-        daysAhead: 7, // Vérifier sur 7 jours
-      );
-
-      if (evaluationsData == null) {
-        print('❌ Impossible de récupérer les évaluations');
-        return;
-      }
-
-      // Parser les évaluations
-      final evaluations = EvaluationService.parseEvaluations(evaluationsData);
-      print('📚 ${evaluations.length} évaluations trouvées');
-
-      if (evaluations.isEmpty) {
-        print('ℹ️ Aucune évaluation à programmer');
-        return;
-      }
-
-      // Programmer les rappels pour chaque évaluation
-      int programmersCount = 0;
-      for (final evaluation in evaluations) {
-        final scheduled = await _scheduleRemindersForEvaluation(evaluation);
-        if (scheduled) programmersCount++;
-      }
-
-      print('✅ $programmersCount évaluations programmées avec rappels');
-
-      // Envoyer une notification de résumé (optionnel)
-      if (programmersCount > 0) {
-        await _sendDailySummaryNotification(evaluations, programmersCount);
-      }
-
-    } catch (e) {
-      print('❌ Erreur check quotidien: $e');
+      await sp.setBool(key, true);
+    } catch (_) {
+      // si SharedPreferences indispo, on continue sans bloquer
     }
   }
 
-  // Programmer les rappels pour une évaluation (24h, 48h, 72h avant)
-  static Future<bool> _scheduleRemindersForEvaluation(Evaluation evaluation) async {
-    final FlutterLocalNotificationsPlugin notifications =
-    FlutterLocalNotificationsPlugin();
+  // Construit le digest façon « ton Laravel »
+  static _Digest _buildDigest({
+    required List<dynamic> evaluations,
+    String? userFirstName,
+  }) {
+    final headers = {
+      1: "👉 Demain",
+      2: "📅 Dans 2 jours",
+      3: "📅 Dans 3 jours",
+    };
 
-    try {
-      final evaluationDate = tz.TZDateTime.from(evaluation.evaluationDate, tz.local);
-      final now = tz.TZDateTime.now(tz.local);
-
-      print('📅 Programmation rappels pour: ${evaluation.description} le ${evaluation.evaluationDateFormatted}');
-
-      int scheduledCount = 0;
-
-      // Rappel 72h avant (3 jours)
-      final reminder72h = evaluationDate.subtract(const Duration(hours: 72));
-      if (reminder72h.isAfter(now)) {
-        await _scheduleReminderNotification(
-          notifications,
-          reminder72hBaseId + evaluation.id,
-          '📚 Évaluation dans 3 jours',
-          '${evaluation.topicCategory?.name ?? 'Matière'}: ${evaluation.description ?? 'Évaluation'}\nDate: ${evaluation.evaluationDateFormatted}',
-          reminder72h,
-          evaluation,
-          '72h',
-        );
-        scheduledCount++;
-        print('  ✅ Rappel 72h programmé pour: $reminder72h');
+    // bucket par daysUntil
+    final byDay = <int, List<dynamic>>{1: [], 2: [], 3: []};
+    for (final e in evaluations) {
+      if (e.daysUntil >= 1 && e.daysUntil <= 3) {
+        byDay[e.daysUntil]!.add(e);
       }
+    }
 
-      // Rappel 48h avant (2 jours)
-      final reminder48h = evaluationDate.subtract(const Duration(hours: 48));
-      if (reminder48h.isAfter(now)) {
-        await _scheduleReminderNotification(
-          notifications,
-          reminder48hBaseId + evaluation.id,
-          '📚 Évaluation dans 2 jours',
-          '${evaluation.topicCategory?.name ?? 'Matière'}: ${evaluation.description ?? 'Évaluation'}\nDate: ${evaluation.evaluationDateFormatted}',
-          reminder48h,
-          evaluation,
-          '48h',
-        );
-        scheduledCount++;
-        print('  ✅ Rappel 48h programmé pour: $reminder48h');
+    // S’il n’y a rien, on évite d’envoyer une notif vide
+    final hasAny = byDay.values.any((l) => l.isNotEmpty);
+    if (!hasAny) {
+      return const _Digest(
+          title: '📚 Petit point révisions du jour',
+          body: null,
+          bigText: null,
+          isCritical: false);
+    }
+
+    final lines = <String>[];
+    for (final d in [1, 2, 3]) {
+      final evals = byDay[d]!;
+      if (evals.isEmpty) continue;
+
+      lines.add(headers[d]!);
+      for (final ev in evals) {
+        // On reprend: Matière + Description (chapitre si dispo dans votre modèle)
+        final topic = ev.topicCategory?.name ?? 'Matière';
+        final desc = ev.description ?? 'Évaluation';
+        final emoji = _emojiFor(topic);
+        final chapter = (ev.chapterName ?? '').toString().trim();
+        final label =
+            chapter.isNotEmpty ? '$emoji $topic · $chapter' : '$emoji $topic';
+        lines.add('  $label');
+        lines.add('    ${desc}');
       }
-
-      // Rappel 24h avant (1 jour)
-      final reminder24h = evaluationDate.subtract(const Duration(hours: 24));
-      if (reminder24h.isAfter(now)) {
-        await _scheduleReminderNotification(
-          notifications,
-          reminder24hBaseId + evaluation.id,
-          '⚠️ Évaluation demain !',
-          '${evaluation.topicCategory?.name ?? 'Matière'}: ${evaluation.description ?? 'Évaluation'}\nDate: ${evaluation.evaluationDateFormatted}',
-          reminder24h,
-          evaluation,
-          '24h',
-        );
-        scheduledCount++;
-        print('  ✅ Rappel 24h programmé pour: $reminder24h');
-      }
-
-      print('  📊 $scheduledCount rappels programmés pour cette évaluation');
-      return scheduledCount > 0;
-
-    } catch (e) {
-      print('❌ Erreur programmation rappels pour évaluation ${evaluation.id}: $e');
-      return false;
     }
-  }
 
-  // Programmer une notification de rappel spécifique
-  static Future<void> _scheduleReminderNotification(
-      FlutterLocalNotificationsPlugin notifications,
-      int notificationId,
-      String title,
-      String body,
-      tz.TZDateTime scheduledDate,
-      Evaluation evaluation,
-      String reminderType,
-      ) async {
-    try {
-      await notifications.zonedSchedule(
-        notificationId,
-        title,
-        body,
-        scheduledDate,
-        NotificationDetails(
-          android: AndroidNotificationDetails(
-            _reminderChannelId,
-            'Rappels évaluations',
-            channelDescription: 'Rappels des évaluations à venir',
-            importance: reminderType == '24h' ? Importance.max : Importance.high,
-            priority: reminderType == '24h' ? Priority.max : Priority.high,
-            icon: '@mipmap/ic_launcher',
-            color: Colors.blue ,
-            enableVibration: true,
-            playSound: true,
-            styleInformation: BigTextStyleInformation(
-              body,
-              summaryText: 'OuiBuddy',
-              contentTitle: title,
-            ),
-          ),
-          iOS: DarwinNotificationDetails(
-            presentAlert: true,
-            presentBadge: true,
-            presentSound: true,
-            sound: 'default',
-            subtitle: 'OuiBuddy',
-            threadIdentifier: 'evaluation_reminder',
-            interruptionLevel: reminderType == '24h'
-                ? InterruptionLevel.critical
-                : InterruptionLevel.active,
-          ),
-        ),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-        UILocalNotificationDateInterpretation.absoluteTime,
-        payload: json.encode({
-          'type': 'evaluation_reminder',
-          'evaluation_id': evaluation.id,
-          'reminder_type': reminderType,
-          'evaluation_date': evaluation.evaluationDate.toIso8601String(),
-          'description': evaluation.description,
-          'topic': evaluation.topicCategory?.name,
-        }),
-      );
-    } catch (e) {
-      print('❌ Erreur programmation notification $notificationId: $e');
+    final String firstName = (userFirstName ?? '').trim();
+    final greeting = firstName.isNotEmpty
+        ? "Bonsoir $firstName 👋 Voici les évaluations qui approchent :"
+        : "Bonsoir 👋 Voici les évaluations qui approchent :";
+
+    final footer = "Pense à réviser 💪";
+    final bigText = '$greeting\n\n${lines.join('\n')}\n\n$footer';
+
+    // Version courte = on tronque si trop long
+    String body = bigText;
+    final maxLines = 10;
+    final bodyLines = body.split('\n');
+    if (bodyLines.length > maxLines) {
+      final remaining = bodyLines.length - maxLines;
+      final short = bodyLines.take(maxLines).join('\n');
+      body = "$short\n\n👇 Glisse pour voir $remaining lignes en plus";
     }
+
+    // Critique si J+1 présent
+    final isCritical = (byDay[1]?.isNotEmpty ?? false);
+
+    return _Digest(
+      title: '📚 Petit point révisions du jour',
+      body: body,
+      bigText: bigText,
+      isCritical: isCritical,
+    );
   }
 
-  // Envoyer un résumé quotidien (optionnel)
-  static Future<void> _sendDailySummaryNotification(
-      List<Evaluation> evaluations,
-      int scheduledCount,
-      ) async {
-    try {
-      final urgentEvaluations = evaluations.where((e) =>
-      e.daysUntil <= 3
-      ).toList();
-
-      if (urgentEvaluations.isNotEmpty) {
-        String summaryText = '';
-        if (urgentEvaluations.any((e) => e.isToday)) {
-          final todayCount = urgentEvaluations.where((e) => e.isToday).length;
-          summaryText += '$todayCount aujourd\'hui ';
-        }
-        if (urgentEvaluations.any((e) => e.isTomorrow)) {
-          final tomorrowCount = urgentEvaluations.where((e) => e.isTomorrow).length;
-          summaryText += '$tomorrowCount demain ';
-        }
-
-        await NotificationService.showNotification(
-          id: 500, // ID fixe pour le résumé quotidien
-          title: '📋 Résumé quotidien',
-          body: '${urgentEvaluations.length} évaluations cette semaine. $summaryText',
-          payload: 'daily_summary',
-          isImportant: urgentEvaluations.any((e) => e.isToday),
-        );
-      }
-    } catch (e) {
-      print('❌ Erreur résumé quotidien: $e');
-    }
+  static String _emojiFor(String categoryName) {
+    final c = categoryName.toLowerCase();
+    if (c.contains('français') || c.contains('francais')) return '✍️';
+    if (c.contains('anglais')) return '🌍';
+    if (c.contains('espagnol')) return '🇪🇸';
+    if (c.contains('allemand')) return '🇩🇪';
+    if (c.contains('math')) return '🔢';
+    if (c.contains('physique')) return '⚛️';
+    if (c.contains('chimie')) return '🧪';
+    if (c.contains('svt') || c.contains('biolog') || c.contains('science'))
+      return '🔬';
+    if (c.contains('histoire')) return '🏛️';
+    if (c.contains('géographie') || c.contains('geographie')) return '🌍';
+    if (c.contains('éco') || c.contains('ses')) return '💰';
+    if (c.contains('philo')) return '🤔';
+    if (c.contains('sport') || c.contains('eps')) return '⚽';
+    if (c.contains('art') || c.contains('dessin')) return '🎨';
+    if (c.contains('musique')) return '🎵';
+    if (c.contains('techno') || c.contains('info')) return '💻';
+    return '📚';
   }
+}
 
-  // Annuler tous les rappels d'une évaluation spécifique
-  static Future<void> cancelRemindersForEvaluation(int evaluationId) async {
-    final FlutterLocalNotificationsPlugin notifications =
-    FlutterLocalNotificationsPlugin();
-
-    try {
-      await notifications.cancel(reminder24hBaseId + evaluationId);
-      await notifications.cancel(reminder48hBaseId + evaluationId);
-      await notifications.cancel(reminder72hBaseId + evaluationId);
-
-      print('✅ Rappels annulés pour évaluation $evaluationId');
-    } catch (e) {
-      print('❌ Erreur annulation rappels évaluation $evaluationId: $e');
-    }
-  }
-
-  // Annuler tous les rappels programmés
-  static Future<void> cancelAllReminders() async {
-    final FlutterLocalNotificationsPlugin notifications =
-    FlutterLocalNotificationsPlugin();
-
-    try {
-      // Annuler le check quotidien
-      await notifications.cancel(dailyCheckNotificationId);
-
-      // Annuler tous les rappels (on peut optimiser en gardant une liste des IDs)
-      for (int i = 0; i < 1000; i++) {
-        await notifications.cancel(reminder24hBaseId + i);
-        await notifications.cancel(reminder48hBaseId + i);
-        await notifications.cancel(reminder72hBaseId + i);
-      }
-
-      print('✅ Tous les rappels annulés');
-    } catch (e) {
-      print('❌ Erreur annulation tous rappels: $e');
-    }
-  }
-
-  // Obtenir les rappels programmés (diagnostic)
-  static Future<void> listScheduledReminders() async {
-    final FlutterLocalNotificationsPlugin notifications =
-    FlutterLocalNotificationsPlugin();
-
-    try {
-      final pending = await notifications.pendingNotificationRequests();
-      print('📋 === RAPPELS PROGRAMMÉS ===');
-      print('Total: ${pending.length} notifications en attente');
-
-      for (final notif in pending) {
-        if (notif.payload != null) {
-          try {
-            final payloadData = json.decode(notif.payload!);
-            print('📅 ID: ${notif.id} - Type: ${payloadData['type']} - Titre: ${notif.title}');
-          } catch (e) {
-            print('📅 ID: ${notif.id} - Titre: ${notif.title}');
-          }
-        }
-      }
-      print('=========================');
-    } catch (e) {
-      print('❌ Erreur liste rappels: $e');
-    }
-  }
-
-  // Forcer un check immédiat (pour debug)
-  static Future<void> forceEvaluationCheck(
-      dynamic webViewController,
-      int? userId,
-      ) async {
-    print('🔧 Force check immédiat des évaluations...');
-    await performDailyEvaluationCheck(webViewController, userId);
-  }
-
-  // Tester le système avec des notifications de démonstration
-  static Future<void> testReminderSystem() async {
-    print('🧪 Test du système de rappels...');
-
-    try {
-      final now = tz.TZDateTime.now(tz.local);
-
-      // Test notification 1 minute
-      await NotificationService.showNotification(
-        id: 9001,
-        title: '🧪 Test rappel 1 min',
-        body: 'Test de notification programmée',
-        isImportant: false,
-      );
-
-      // Programmer une notification de test dans 2 minutes
-      final testDate = now.add(const Duration(minutes: 2));
-
-      final FlutterLocalNotificationsPlugin notifications =
-      FlutterLocalNotificationsPlugin();
-
-      await notifications.zonedSchedule(
-        9002,
-        '🧪 Test rappel programmé',
-        'Cette notification était programmée pour dans 2 minutes',
-        testDate,
-        const NotificationDetails(
-          android: AndroidNotificationDetails(
-            'test_channel',
-            'Tests',
-            importance: Importance.high,
-            priority: Priority.high,
-          ),
-          iOS: DarwinNotificationDetails(
-            presentAlert: true,
-            presentSound: true,
-          ),
-        ),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-        UILocalNotificationDateInterpretation.absoluteTime,
-      );
-
-      print('✅ Tests programmés : immédiat + 2 minutes');
-    } catch (e) {
-      print('❌ Erreur test système: $e');
-    }
-  }
+class _Digest {
+  final String title;
+  final String? body;
+  final String? bigText;
+  final bool isCritical;
+  const _Digest({
+    required this.title,
+    required this.body,
+    required this.bigText,
+    required this.isCritical,
+  });
 }

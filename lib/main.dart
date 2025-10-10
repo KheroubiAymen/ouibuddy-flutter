@@ -116,7 +116,7 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
   int retryCount = 0;
 
   String? sessionToken;
-  bool tokenRetrieved = false; 
+  bool tokenRetrieved = false;
   bool isTokenRetrieval = false;
   int tokenRetrievalAttempts = 0;
   static const int maxTokenAttempts = 10;
@@ -181,16 +181,16 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
 
   Future<void> _testCamera() async {
     print('Test caméra...');
-    
+
     try {
       final ImagePicker picker = ImagePicker();
       final XFile? image = await picker.pickImage(source: ImageSource.camera);
-      
+
       if (image != null) {
         setState(() {
           permissions['camera'] = true;
         });
-        
+
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -209,7 +209,7 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
       setState(() {
         permissions['camera'] = false;
       });
-      
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -223,16 +223,16 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
 
   Future<void> _testGallery() async {
     print('Test galerie...');
-    
+
     try {
       final ImagePicker picker = ImagePicker();
       final XFile? image = await picker.pickImage(source: ImageSource.gallery);
-      
+
       if (image != null) {
         setState(() {
           permissions['photos'] = true;
         });
-        
+
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -251,7 +251,7 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
       setState(() {
         permissions['photos'] = false;
       });
-      
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -265,7 +265,7 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
 
   Future<void> _testFilePicker() async {
     print('Test fichiers...');
-    
+
     try {
       FilePickerResult? result = await FilePicker.platform.pickFiles(
         type: FileType.custom,
@@ -277,7 +277,7 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
         setState(() {
           permissions['storage'] = true;
         });
-        
+
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -296,7 +296,7 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
       setState(() {
         permissions['storage'] = false;
       });
-      
+
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -310,14 +310,14 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
 
   Future<void> _testMicrophone() async {
     print('Test microphone...');
-    
+
     try {
       final status = await Permission.microphone.request();
-      
+
       setState(() {
         permissions['microphone'] = status.isGranted;
       });
-      
+
       if (status.isGranted) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -380,8 +380,7 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
           title: const Text('Notifications'),
           content: const Text(
               'Pour recevoir les notifications de bienvenue et autres alertes importantes, '
-                  'veuillez autoriser les notifications dans les paramètres de votre appareil.'
-          ),
+              'veuillez autoriser les notifications dans les paramètres de votre appareil.'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
@@ -418,8 +417,10 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
             });
             print('Page finished: $url');
 
-            if (!tokenRetrieved && !isTokenRetrieval &&
-                (url.contains('/dashboard') || url.contains('/301/dashboard'))) {
+            if (!tokenRetrieved &&
+                !isTokenRetrieval &&
+                (url.contains('/dashboard') ||
+                    url.contains('/301/dashboard'))) {
               print('Arrivée sur dashboard détectée');
               Future.delayed(const Duration(seconds: 2), () {
                 _attemptTokenRetrieval();
@@ -427,9 +428,11 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
             }
           },
           onWebResourceError: (error) {
-            print('Web resource error: ${error.errorCode} - ${error.description}');
+            print(
+                'Web resource error: ${error.errorCode} - ${error.description}');
 
-            if (error.errorCode == -1 || error.description.contains('ERR_CACHE_MISS')) {
+            if (error.errorCode == -1 ||
+                error.description.contains('ERR_CACHE_MISS')) {
               if (retryCount < 3) {
                 retryCount++;
                 print('Retry attempt $retryCount');
@@ -453,7 +456,8 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
                 return NavigationDecision.prevent;
               }
 
-              launchUrl(Uri.parse(request.url), mode: LaunchMode.externalApplication);
+              launchUrl(Uri.parse(request.url),
+                  mode: LaunchMode.externalApplication);
               return NavigationDecision.prevent;
             }
             return NavigationDecision.navigate;
@@ -481,7 +485,9 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
   }
 
   Future<void> _attemptTokenRetrieval() async {
-    if (isTokenRetrieval || tokenRetrieved || tokenRetrievalAttempts >= maxTokenAttempts) {
+    if (isTokenRetrieval ||
+        tokenRetrieved ||
+        tokenRetrievalAttempts >= maxTokenAttempts) {
       print('Récupération token déjà en cours ou terminée');
       return;
     }
@@ -491,10 +497,12 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
     });
 
     tokenRetrievalAttempts++;
-    print('Tentative de récupération token #$tokenRetrievalAttempts/$maxTokenAttempts');
+    print(
+        'Tentative de récupération token #$tokenRetrievalAttempts/$maxTokenAttempts');
 
     try {
-      final currentUrl = await controller.runJavaScriptReturningResult('window.location.href');
+      final currentUrl =
+          await controller.runJavaScriptReturningResult('window.location.href');
       final url = currentUrl?.toString().replaceAll('"', '') ?? '';
 
       print('URL actuelle pour token: $url');
@@ -722,7 +730,8 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
           setState(() {
             userProfile = UserProfile.fromJson(profileData);
           });
-          print('PROFIL RÉCUPÉRÉ: ${userProfile.firstName} (ID: ${userProfile.id})');
+          print(
+              'PROFIL RÉCUPÉRÉ: ${userProfile.firstName} (ID: ${userProfile.id})');
         }
       }
     } catch (parseError) {
@@ -740,6 +749,7 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
         userProfile.firstName,
         userProfile.id!,
         upcomingEvaluations,
+        debugDelay: const Duration(minutes: 1),
       );
     } catch (e) {
       print('Erreur programmation notifications: $e');
@@ -931,13 +941,16 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
       try {
         String cleanDebugInfo = debugInfo.toString();
         if (cleanDebugInfo.startsWith('"') && cleanDebugInfo.endsWith('"')) {
-          cleanDebugInfo = cleanDebugInfo.substring(1, cleanDebugInfo.length - 1);
+          cleanDebugInfo =
+              cleanDebugInfo.substring(1, cleanDebugInfo.length - 1);
         }
         cleanDebugInfo = cleanDebugInfo.replaceAll('\\"', '"');
 
         final debug = json.decode(cleanDebugInfo);
 
-        if ((debug['status'] == 'success' || debug['status'] == 'ios_success') && debug['hasData'] == true) {
+        if ((debug['status'] == 'success' ||
+                debug['status'] == 'ios_success') &&
+            debug['hasData'] == true) {
           final fullData = await controller.runJavaScriptReturningResult('''
             window.debugApiData ? JSON.stringify(window.debugApiData) : null
           ''');
@@ -964,7 +977,9 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
                 evaluationError = null;
               });
 
-              if (evaluations.isNotEmpty && userProfile.id != null && notificationsInitialized) {
+              if (evaluations.isNotEmpty &&
+                  userProfile.id != null &&
+                  notificationsInitialized) {
                 await BackgroundNotificationService.scheduleFromEvaluations(
                   userProfile.firstName,
                   userProfile.id!,
@@ -1069,14 +1084,14 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
         child: Stack(
           children: [
             WebViewWidget(controller: controller),
-            if (isLoading)
-              const Center(child: CircularProgressIndicator()),
+            if (isLoading) const Center(child: CircularProgressIndicator()),
             if (hasError)
               Center(
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(Icons.error_outline, color: Colors.red, size: 50),
+                    const Icon(Icons.error_outline,
+                        color: Colors.red, size: 50),
                     const SizedBox(height: 20),
                     const Text('Impossible de charger la page'),
                     const SizedBox(height: 20),
@@ -1096,7 +1111,8 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
                 top: 10,
                 right: 20,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
                     color: Colors.blue,
                     borderRadius: BorderRadius.circular(12),
@@ -1109,13 +1125,15 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
                         height: 12,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                          valueColor:
+                              AlwaysStoppedAnimation<Color>(Colors.white),
                         ),
                       ),
                       const SizedBox(width: 4),
                       Text(
                         'Token $tokenRetrievalAttempts/$maxTokenAttempts',
-                        style: const TextStyle(color: Colors.white, fontSize: 10),
+                        style:
+                            const TextStyle(color: Colors.white, fontSize: 10),
                       ),
                     ],
                   ),
