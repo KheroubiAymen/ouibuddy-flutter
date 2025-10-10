@@ -749,7 +749,6 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
         userProfile.firstName,
         userProfile.id!,
         upcomingEvaluations,
-        debugDelay: const Duration(minutes: 1),
       );
     } catch (e) {
       print('Erreur programmation notifications: $e');
