@@ -1,5 +1,5 @@
 // FICHIER MODIFIÉ : background_notification_service.dart
-// Changements pour passer de 5 minutes à 8 heures
+// ➜ Transformé en "digest quotidien à 18h" (J+1 / J+2 / J+3) + mode test
 
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -9,413 +9,386 @@ import 'dart:convert';
 import 'notification_service.dart';
 
 class BackgroundNotificationService {
-  static const String _backgroundChannelId =
-      'background_reminders_8h'; // MODIFIÉ : ajouté _8h
-  static const int _backgroundNotificationId = 5000;
-  static const int _periodicReminderBaseId = 6000;
+  // --- NOUVEAUX CONSTANTES (digest 18h) ---
+  static const String _digestChannelId = 'daily_digest_18h';
+  static const int _digestNotificationId = 9100;
+  static const int _digestHour = 18;
+  static const int _digestMinute = 0;
 
-  // Initialiser le service de notifications en arrière-plan
+  // Gardés pour compat ascendante (les méthodes existent encore)
+  static const int _backgroundNotificationId = 5000; // n'est plus utilisé
+  static const int _periodicReminderBaseId = 6000; // n'est plus utilisé
+
+  // Initialiser le service (timezone + canal)
   static Future<void> initialize() async {
-    print(
-        '🔄 Initialisation service notifications arrière-plan (8h)...'); // MODIFIÉ
-
+    print('🔄 Initialisation service notifications (digest 18h)...');
     try {
-      // Initialiser les fuseaux horaires
       tz.initializeTimeZones();
-
-      // Créer le canal de notification pour l'arrière-plan
-      await _createBackgroundNotificationChannel();
-
-      print('✅ Service arrière-plan (8h) initialisé'); // MODIFIÉ
+      await _createDigestNotificationChannel();
+      print('✅ Service digest 18h initialisé');
     } catch (e) {
-      print('❌ Erreur initialisation arrière-plan: $e');
+      print('❌ Erreur initialisation digest 18h: $e');
     }
   }
 
-  // Créer le canal de notification pour les rappels en arrière-plan
-  static Future<void> _createBackgroundNotificationChannel() async {
+  // Créer le canal "Digest quotidien (18h)"
+  static Future<void> _createDigestNotificationChannel() async {
     final FlutterLocalNotificationsPlugin notifications =
         FlutterLocalNotificationsPlugin();
-
-    final AndroidFlutterLocalNotificationsPlugin? androidImplementation =
+    final AndroidFlutterLocalNotificationsPlugin? android =
         notifications.resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>();
 
-    if (androidImplementation != null) {
-      await androidImplementation.createNotificationChannel(
+    if (android != null) {
+      await android.createNotificationChannel(
         const AndroidNotificationChannel(
-          _backgroundChannelId,
-          'Rappels automatiques (8h)', // MODIFIÉ
-          description:
-              'Rappels automatiques des évaluations toutes les 8 heures', // MODIFIÉ
+          _digestChannelId,
+          'Digest quotidien (18h)',
+          description: 'Récap unique à 18h : évaluations J+1 / J+2 / J+3',
           importance: Importance.high,
           enableVibration: true,
           playSound: true,
           showBadge: true,
         ),
       );
-
-      print('📺 Canal de notifications arrière-plan (8h) créé'); // MODIFIÉ
+      print('📺 Canal "Digest quotidien (18h)" créé');
     }
   }
 
-  // MODIFIÉ : Programmer les rappels toutes les 8 heures
+  // ======================================================================
+  // 🔁 ➜ COMPAT ascendante : on garde les méthodes existantes mais on les
+  //     redirige vers le DIGEST 18h (une seule notif / jour)
+  // ======================================================================
+
+  /// ⚠️ Anciennement : programme 21 rappels/8h.
+  /// ➜ Maintenant : programme **1 digest** (18h) à partir des évaluations.
+  /// Ajoute un paramètre optionnel [debugDelay] pour tester (ex: 1 minute).
   static Future<void> schedulePeriodicReminders({
     required String userName,
     required int userId,
     required List<Map<String, dynamic>> urgentEvaluations,
+    Duration? debugDelay, // 👈 NOUVEAU pour test rapide
   }) async {
-    final FlutterLocalNotificationsPlugin notifications =
-        FlutterLocalNotificationsPlugin();
+    // On annule l'ancien digest pour éviter doublons
+    final notifications = FlutterLocalNotificationsPlugin();
+    await notifications.cancel(_digestNotificationId);
 
-    try {
-      print(
-          '⏰ Programmation rappels périodiques toutes les 8 heures...'); // MODIFIÉ
+    // Construire le digest (J+1/J+2/J+3)
+    final _Digest digest =
+        _buildDigest(userName: userName, evaluations: urgentEvaluations);
 
-      // Annuler les anciens rappels périodiques
-      await cancelPeriodicReminders();
-
-      if (urgentEvaluations.isEmpty) {
-        print('ℹ️ Aucune évaluation urgente, pas de rappels périodiques');
-        return;
-      }
-
-      // MODIFIÉ : Programmer les rappels pour les 7 prochains jours (21 rappels de 8h)
-      // 7 jours × 3 rappels par jour = 21 rappels au total
-      final now = tz.TZDateTime.now(tz.local);
-
-      for (int i = 1; i <= 21; i++) {
-        // MODIFIÉ : 21 rappels au lieu de 24
-        final reminderTime = now.add(
-            Duration(hours: i * 8)); // MODIFIÉ : 8 heures au lieu de 5 minutes
-
-        // Créer le message de rappel
-        String reminderMessage = _createReminderMessage(urgentEvaluations, i);
-
-        await notifications.zonedSchedule(
-          _periodicReminderBaseId + i,
-          '🔔 Rappel évaluations (8h)', // MODIFIÉ
-          reminderMessage,
-          reminderTime,
-          NotificationDetails(
-            android: AndroidNotificationDetails(
-              _backgroundChannelId,
-              'Rappels automatiques (8h)', // MODIFIÉ
-              channelDescription:
-                  'Rappels automatiques des évaluations toutes les 8h', // MODIFIÉ
-              importance: _getImportanceForReminder(urgentEvaluations),
-              priority: _getPriorityForReminder(urgentEvaluations),
-              icon: '@mipmap/ic_launcher',
-              color: Colors.orange,
-              enableVibration: true,
-              playSound: true,
-              autoCancel: true,
-              ongoing: false,
-              styleInformation: BigTextStyleInformation(
-                reminderMessage,
-                summaryText: 'OuiBuddy - Rappel automatique (8h)', // MODIFIÉ
-                contentTitle: '🔔 Rappel évaluations (8h)', // MODIFIÉ
-              ),
-            ),
-            iOS: DarwinNotificationDetails(
-              presentAlert: true,
-              presentBadge: true,
-              presentSound: true,
-              sound: 'default',
-              subtitle: 'Rappel automatique (8h)', // MODIFIÉ
-              threadIdentifier: 'periodic_reminder_8h', // MODIFIÉ
-              interruptionLevel: _hasEvaluationsToday(urgentEvaluations)
-                  ? InterruptionLevel.critical
-                  : InterruptionLevel.active,
-            ),
-          ),
-          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-          uiLocalNotificationDateInterpretation:
-              UILocalNotificationDateInterpretation.absoluteTime,
-          payload: json.encode({
-            'type': 'periodic_reminder_8h', // MODIFIÉ
-            'user_id': userId,
-            'user_name': userName,
-            'reminder_number': i,
-            'evaluations_count': urgentEvaluations.length,
-            'scheduled_at': reminderTime.toIso8601String(),
-          }),
-        );
-      }
-
-      print(
-          '✅ ${21} rappels périodiques (8h) programmés pour les 7 prochains jours'); // MODIFIÉ
-
-      // MODIFIÉ : Programmer la reprogrammation automatique dans 7 jours
-      await _scheduleReprogramming(userName, userId, urgentEvaluations);
-    } catch (e) {
-      print('❌ Erreur programmation rappels périodiques (8h): $e'); // MODIFIÉ
-    }
-  }
-
-  // MODIFIÉ : Créer le message de rappel personnalisé
-  static String _createReminderMessage(
-      List<Map<String, dynamic>> evaluations, int reminderNumber) {
-    final todayEvaluations =
-        evaluations.where((e) => e['isToday'] == true).toList();
-    final tomorrowEvaluations =
-        evaluations.where((e) => e['isTomorrow'] == true).toList();
-    final soonEvaluations = evaluations
-        .where((e) =>
-            e['isToday'] != true &&
-            e['isTomorrow'] != true &&
-            e['daysUntil'] <= 3)
-        .toList();
-
-    String message = '';
-
-    if (todayEvaluations.isNotEmpty) {
-      message += '🚨 ${todayEvaluations.length} évaluation(s) AUJOURD\'HUI !\n';
-      for (final eval in todayEvaluations.take(2)) {
-        // Max 2 pour la lisibilité
-        message +=
-            '• ${eval['topic'] ?? 'Matière'}: ${eval['description'] ?? 'Évaluation'}\n';
-      }
-      if (todayEvaluations.length > 2) {
-        message += '• ... et ${todayEvaluations.length - 2} autre(s)\n';
-      }
+    // Si rien à dire, on ne programme pas
+    if (digest.body == null || digest.body!.trim().isEmpty) {
+      print('ℹ️ Aucun contenu pour le digest (J+1..J+3 vides) — pas de notif.');
+      return;
     }
 
-    if (tomorrowEvaluations.isNotEmpty) {
-      message += '⚠️ ${tomorrowEvaluations.length} évaluation(s) DEMAIN\n';
-      for (final eval in tomorrowEvaluations.take(1)) {
-        message +=
-            '• ${eval['topic'] ?? 'Matière'}: ${eval['description'] ?? 'Évaluation'}\n';
-      }
-    }
-
-    if (soonEvaluations.isNotEmpty && message.length < 100) {
-      // Éviter les messages trop longs
-      message += '📚 ${soonEvaluations.length} autre(s) cette semaine';
-    }
-
-    if (message.isEmpty) {
-      message = '📚 Vérifiez vos évaluations à venir';
-    }
-
-    // MODIFIÉ : Ajouter un indicateur de progression en heures
-    final timeElapsed =
-        reminderNumber * 8; // MODIFIÉ : 8 heures au lieu de 5 minutes
-    final daysElapsed = (timeElapsed / 24).floor();
-    final hoursRemaining = timeElapsed % 24;
-
-    if (daysElapsed > 0) {
-      message +=
-          '\n⏰ Rappel automatique (${daysElapsed}j ${hoursRemaining}h)'; // MODIFIÉ
+    // Calcule l’heure de planification
+    final now = tz.TZDateTime.now(tz.local);
+    tz.TZDateTime scheduledDate;
+    if (debugDelay != null) {
+      scheduledDate = now.add(debugDelay); // 👉 test immédiat
+      print('🧪 Digest de test programmé pour: $scheduledDate');
     } else {
-      message += '\n⏰ Rappel automatique (${hoursRemaining}h)'; // MODIFIÉ
+      scheduledDate = tz.TZDateTime(tz.local, now.year, now.month, now.day,
+          _digestHour, _digestMinute, 0);
+      if (scheduledDate.isBefore(now)) {
+        scheduledDate = scheduledDate
+            .add(const Duration(days: 1)); // demain 18h si 18h déjà passé
+      }
+      print('⏰ Digest 18h programmé pour: $scheduledDate');
     }
 
-    return message.trim();
-  }
-
-  // Déterminer l'importance de la notification
-  static Importance _getImportanceForReminder(
-      List<Map<String, dynamic>> evaluations) {
-    if (evaluations.any((e) => e['isToday'] == true)) {
-      return Importance.max; // Critique pour aujourd'hui
-    } else if (evaluations.any((e) => e['isTomorrow'] == true)) {
-      return Importance.high; // Important pour demain
-    }
-    return Importance.defaultImportance; // Normal pour le reste
-  }
-
-  // Déterminer la priorité de la notification
-  static Priority _getPriorityForReminder(
-      List<Map<String, dynamic>> evaluations) {
-    if (evaluations.any((e) => e['isToday'] == true)) {
-      return Priority.max;
-    } else if (evaluations.any((e) => e['isTomorrow'] == true)) {
-      return Priority.high;
-    }
-    return Priority.defaultPriority;
-  }
-
-  // Vérifier s'il y a des évaluations aujourd'hui
-  static bool _hasEvaluationsToday(List<Map<String, dynamic>> evaluations) {
-    return evaluations.any((e) => e['isToday'] == true);
-  }
-
-  // MODIFIÉ : Programmer la reprogrammation automatique
-  static Future<void> _scheduleReprogramming(
-    String userName,
-    int userId,
-    List<Map<String, dynamic>> urgentEvaluations,
-  ) async {
-    final FlutterLocalNotificationsPlugin notifications =
-        FlutterLocalNotificationsPlugin();
-
-    try {
-      final reprogramTime = tz.TZDateTime.now(tz.local).add(
-          const Duration(days: 7)); // MODIFIÉ : 7 jours au lieu de 2 heures
-
-      await notifications.zonedSchedule(
-        _backgroundNotificationId,
-        '🔄 Reprogrammation automatique (8h)', // MODIFIÉ
-        'Renouvellement des rappels d\'évaluations toutes les 8h', // MODIFIÉ
-        reprogramTime,
-        const NotificationDetails(
-          android: AndroidNotificationDetails(
-            _backgroundChannelId,
-            'Rappels automatiques (8h)', // MODIFIÉ
-            importance: Importance.low,
-            priority: Priority.low,
-            ongoing: false,
-            autoCancel: true,
-          ),
-          iOS: DarwinNotificationDetails(
-            presentAlert: false,
-            presentBadge: false,
-            presentSound: false,
+    // Programme la notification unique
+    await notifications.zonedSchedule(
+      _digestNotificationId,
+      digest.title,
+      digest.body,
+      scheduledDate,
+      NotificationDetails(
+        android: AndroidNotificationDetails(
+          _digestChannelId,
+          'Digest quotidien (18h)',
+          channelDescription: 'Récap unique à 18h : J+1 / J+2 / J+3',
+          importance: digest.isCritical ? Importance.max : Importance.high,
+          priority: digest.isCritical ? Priority.max : Priority.high,
+          icon: '@mipmap/ic_launcher',
+          color: Colors.blue,
+          enableVibration: true,
+          playSound: true,
+          styleInformation: BigTextStyleInformation(
+            digest.bigText ?? digest.body ?? '',
+            summaryText: 'OuiBuddy · Digest du jour',
+            contentTitle: digest.title,
           ),
         ),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
-        payload: json.encode({
-          'type': 'auto_reprogram_8h', // MODIFIÉ
-          'user_id': userId,
-          'user_name': userName,
-          'evaluations': urgentEvaluations,
-        }),
-      );
+        iOS: DarwinNotificationDetails(
+          presentAlert: true,
+          presentBadge: true,
+          presentSound: true,
+          sound: 'default',
+          subtitle: 'OuiBuddy',
+          threadIdentifier: 'evaluation_daily_digest',
+          interruptionLevel: digest.isCritical
+              ? InterruptionLevel.critical
+              : InterruptionLevel.active,
+        ),
+      ),
+      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      uiLocalNotificationDateInterpretation:
+          UILocalNotificationDateInterpretation.absoluteTime,
+      payload: json.encode({
+        'type': 'evaluation_daily_digest',
+        'user_id': userId,
+        'user_name': userName,
+        'range_days': '1-3',
+        'scheduled_at': scheduledDate.toIso8601String(),
+      }),
+    );
 
-      print(
-          '⏰ Reprogrammation automatique (8h) prévue dans 7 jours'); // MODIFIÉ
+    print(
+        '✅ Digest planifié (${digest.linesCount} lignes, critical=${digest.isCritical})');
+  }
+
+  /// Anciennement : reprogrammer périodiques si < 3 restantes.
+  /// ➜ Maintenant : s’assure qu’un **digest** est bien planifié (au besoin replanifie).
+  static Future<void> checkAndReschedule(
+    String userName,
+    int userId,
+    List<dynamic> currentEvaluations, {
+    Duration? debugDelay, // 👈 pour test
+  }) async {
+    try {
+      final notifications = FlutterLocalNotificationsPlugin();
+      final pending = await notifications.pendingNotificationRequests();
+
+      final hasDigest = pending.any((p) => p.id == _digestNotificationId);
+      print('📋 Digest trouvé: $hasDigest — pending=${pending.length}');
+
+      if (!hasDigest) {
+        // Prépare le format Map attendu (comme scheduleFromEvaluations)
+        final urgentEvaluations = currentEvaluations
+            .where((eval) =>
+                (eval.isTomorrow == true) ||
+                (eval.daysUntil != null &&
+                    eval.daysUntil >= 1 &&
+                    eval.daysUntil <= 3))
+            .map((eval) => {
+                  'id': eval.id,
+                  'description': eval.description ?? 'Évaluation',
+                  'topic': eval.topicCategory?.name ?? 'Matière',
+                  'date': eval.evaluationDateFormatted,
+                  'isToday': eval.isToday == true,
+                  'isTomorrow': eval.isTomorrow == true,
+                  'daysUntil': eval.daysUntil ?? 999,
+                })
+            .toList();
+
+        print('🔄 Aucune notif digest en attente → replanification…');
+        await schedulePeriodicReminders(
+          userName: userName,
+          userId: userId,
+          urgentEvaluations: urgentEvaluations,
+          debugDelay: debugDelay,
+        );
+      } else {
+        print('✅ Digest déjà présent — aucune action.');
+      }
     } catch (e) {
-      print('❌ Erreur programmation reprogrammation (8h): $e'); // MODIFIÉ
+      print('❌ Erreur check/reschedule digest: $e');
     }
   }
 
-  // Annuler tous les rappels périodiques
+  /// Anciennement : annuler tous les rappels 8h.
+  /// ➜ Maintenant : annule **le digest**.
   static Future<void> cancelPeriodicReminders() async {
     final FlutterLocalNotificationsPlugin notifications =
         FlutterLocalNotificationsPlugin();
-
     try {
-      // Annuler la reprogrammation
-      await notifications.cancel(_backgroundNotificationId);
-
-      // Annuler tous les rappels périodiques
-      for (int i = 1; i <= 50; i++) {
-        // Un peu plus large pour être sûr
-        await notifications.cancel(_periodicReminderBaseId + i);
-      }
-
-      print('✅ Tous les rappels périodiques (8h) annulés'); // MODIFIÉ
+      await notifications.cancel(_digestNotificationId);
+      print('✅ Digest 18h annulé');
     } catch (e) {
-      print('❌ Erreur annulation rappels périodiques (8h): $e'); // MODIFIÉ
+      print('❌ Erreur annulation digest: $e');
     }
   }
 
-  // Programmer les rappels à partir des évaluations
+  /// Anciennement : programmer depuis objets Evaluation → periodic.
+  /// ➜ Maintenant : programme **le digest** (tu peux passer debugDelay pour tester).
   static Future<void> scheduleFromEvaluations(
     String userName,
     int userId,
-    List<dynamic> evaluations, // Liste des objets Evaluation
-  ) async {
+    List<dynamic> evaluations, {
+    Duration? debugDelay, // 👈 NOUVEAU pour test
+  }) async {
     try {
-      // Convertir les évaluations en format Map pour le stockage
       final urgentEvaluations = evaluations
-          .where(
-              (eval) => eval.isToday || eval.isTomorrow || eval.daysUntil <= 3)
+          .where((eval) =>
+              (eval.isTomorrow == true) ||
+              (eval.daysUntil != null &&
+                  eval.daysUntil >= 1 &&
+                  eval.daysUntil <= 3))
           .map((eval) => {
                 'id': eval.id,
                 'description': eval.description ?? 'Évaluation',
                 'topic': eval.topicCategory?.name ?? 'Matière',
                 'date': eval.evaluationDateFormatted,
-                'isToday': eval.isToday,
-                'isTomorrow': eval.isTomorrow,
-                'daysUntil': eval.daysUntil,
-                'urgencyText': eval.urgencyText,
+                'isToday': eval.isToday == true,
+                'isTomorrow': eval.isTomorrow == true,
+                'daysUntil': eval.daysUntil ?? 999,
               })
           .toList();
 
       print(
-          '📱 Programmation rappels automatiques (8h) pour ${urgentEvaluations.length} évaluations urgentes'); // MODIFIÉ
-
+          '📱 Programmation digest 18h depuis evaluations (${urgentEvaluations.length} urgentes)');
       await schedulePeriodicReminders(
         userName: userName,
         userId: userId,
         urgentEvaluations: urgentEvaluations,
+        debugDelay: debugDelay,
       );
     } catch (e) {
-      print('❌ Erreur programmation depuis évaluations (8h): $e'); // MODIFIÉ
+      print('❌ Erreur programmation digest depuis évaluations: $e');
     }
   }
 
-  // MODIFIÉ : Vérifier et reprogrammer si nécessaire (appelé au démarrage de l'app)
-  static Future<void> checkAndReschedule(
-    String userName,
-    int userId,
-    List<dynamic> currentEvaluations,
-  ) async {
-    try {
-      print('🔍 Vérification des rappels programmés (8h)...'); // MODIFIÉ
-
-      final FlutterLocalNotificationsPlugin notifications =
-          FlutterLocalNotificationsPlugin();
-
-      final pending = await notifications.pendingNotificationRequests();
-      final periodicReminders = pending
-          .where((notif) =>
-              notif.id >= _periodicReminderBaseId &&
-              notif.id < _periodicReminderBaseId + 100)
-          .toList();
-
-      print(
-          '📋 ${periodicReminders.length} rappels périodiques (8h) trouvés'); // MODIFIÉ
-
-      // MODIFIÉ : Si moins de 3 rappels restants (au lieu de 5), reprogrammer
-      if (periodicReminders.length < 3) {
-        // MODIFIÉ : 3 au lieu de 5 car les rappels sont plus espacés
-        print(
-            '🔄 Moins de 3 rappels (8h) restants, reprogrammation...'); // MODIFIÉ
-        await scheduleFromEvaluations(userName, userId, currentEvaluations);
-      } else {
-        print('✅ Rappels (8h) suffisants, aucune action nécessaire'); // MODIFIÉ
-      }
-    } catch (e) {
-      print('❌ Erreur vérification rappels (8h): $e'); // MODIFIÉ
-    }
-  }
-
-  // Obtenir le statut des rappels programmés
+  /// Statut des notifs (adapté au digest)
   static Future<Map<String, dynamic>> getReminderStatus() async {
     try {
       final FlutterLocalNotificationsPlugin notifications =
           FlutterLocalNotificationsPlugin();
-
       final pending = await notifications.pendingNotificationRequests();
-      final periodicReminders = pending
-          .where((notif) =>
-              notif.id >= _periodicReminderBaseId &&
-              notif.id < _periodicReminderBaseId + 100)
-          .toList();
-
-      final hasReprogramming =
-          pending.any((notif) => notif.id == _backgroundNotificationId);
+      final hasDigest = pending.any((p) => p.id == _digestNotificationId);
 
       return {
         'total_pending': pending.length,
-        'periodic_reminders': periodicReminders.length,
-        'has_reprogramming': hasReprogramming,
-        'next_reminder':
-            periodicReminders.isNotEmpty ? periodicReminders.first.title : null,
+        'has_digest': hasDigest,
+        'digest_id': _digestNotificationId,
       };
     } catch (e) {
-      print('❌ Erreur récupération statut (8h): $e'); // MODIFIÉ
-      return {
-        'total_pending': 0,
-        'periodic_reminders': 0,
-        'has_reprogramming': false,
-        'error': e.toString(),
-      };
+      print('❌ Erreur récupération statut (digest): $e');
+      return {'total_pending': 0, 'has_digest': false, 'error': e.toString()};
     }
   }
+
+  // ======================================================================
+  // 🔧 Helpers : construction du digest (J+1 / J+2 / J+3)
+  // ======================================================================
+
+  static _Digest _buildDigest({
+    required String userName,
+    required List<Map<String, dynamic>> evaluations,
+  }) {
+    // Buckets J+1, J+2, J+3 (on ignore J0 ici)
+    final byDay = <int, List<Map<String, dynamic>>>{1: [], 2: [], 3: []};
+    for (final e in evaluations) {
+      final int? d = (e['isTomorrow'] == true) ? 1 : (e['daysUntil'] as int?);
+      if (d != null && d >= 1 && d <= 3) {
+        byDay[d]!.add(e);
+      }
+    }
+
+    final hasAny = byDay.values.any((l) => l.isNotEmpty);
+    if (!hasAny) {
+      return const _Digest(
+        title: '📚 Petit point révisions du jour',
+        body: null,
+        bigText: null,
+        isCritical: false,
+        linesCount: 0,
+      );
+    }
+
+    final headers = {
+      1: '👉 Demain',
+      2: '📅 Dans 2 jours',
+      3: '📅 Dans 3 jours'
+    };
+    final lines = <String>[];
+
+    for (final d in [1, 2, 3]) {
+      final evals = byDay[d]!;
+      if (evals.isEmpty) continue;
+
+      lines.add(headers[d]!);
+      for (final ev in evals) {
+        final topic = (ev['topic'] as String?) ?? 'Matière';
+        final desc = (ev['description'] as String?) ?? 'Évaluation';
+        final chapterMaybe =
+            ''; // (si tu as un champ de chapitre côté map, ajoute-le ici)
+        final emoji = _emojiFor(topic);
+        final label = chapterMaybe.isNotEmpty
+            ? '$emoji $topic · $chapterMaybe'
+            : '$emoji $topic';
+        lines.add('  $label');
+        lines.add('    $desc');
+      }
+    }
+
+    final firstName = (userName).trim();
+    final greeting = firstName.isNotEmpty
+        ? 'Bonsoir $firstName 👋 Voici les évaluations qui approchent :'
+        : 'Bonsoir 👋 Voici les évaluations qui approchent :';
+
+    final footer = 'Pense à réviser 💪';
+    final bigText = '$greeting\n\n${lines.join('\n')}\n\n$footer';
+
+    // Version courte (on tronque si trop long)
+    String body = bigText;
+    final maxLines = 10;
+    final bodyLines = body.split('\n');
+    if (bodyLines.length > maxLines) {
+      final remaining = bodyLines.length - maxLines;
+      final short = bodyLines.take(maxLines).join('\n');
+      body = '$short\n\n👇 Glisse pour voir $remaining lignes en plus';
+    }
+
+    final isCritical = (byDay[1]?.isNotEmpty ?? false);
+
+    return _Digest(
+      title: '📚 Petit point révisions du jour',
+      body: body,
+      bigText: bigText,
+      isCritical: isCritical,
+      linesCount: lines.length,
+    );
+  }
+
+  static String _emojiFor(String categoryName) {
+    final c = categoryName.toLowerCase();
+    if (c.contains('français') || c.contains('francais')) return '✍️';
+    if (c.contains('anglais')) return '🌍';
+    if (c.contains('espagnol')) return '🇪🇸';
+    if (c.contains('allemand')) return '🇩🇪';
+    if (c.contains('math')) return '🔢';
+    if (c.contains('physique')) return '⚛️';
+    if (c.contains('chimie')) return '🧪';
+    if (c.contains('svt') || c.contains('biolog') || c.contains('science'))
+      return '🔬';
+    if (c.contains('histoire')) return '🏛️';
+    if (c.contains('géographie') || c.contains('geographie')) return '🌍';
+    if (c.contains('éco') || c.contains('ses')) return '💰';
+    if (c.contains('philo')) return '🤔';
+    if (c.contains('sport') || c.contains('eps')) return '⚽';
+    if (c.contains('art') || c.contains('dessin')) return '🎨';
+    if (c.contains('musique')) return '🎵';
+    if (c.contains('techno') || c.contains('info')) return '💻';
+    return '📚';
+  }
+}
+
+// Petit conteneur pour le digest
+class _Digest {
+  final String title;
+  final String? body;
+  final String? bigText;
+  final bool isCritical;
+  final int linesCount;
+
+  const _Digest({
+    required this.title,
+    required this.body,
+    required this.bigText,
+    required this.isCritical,
+    required this.linesCount,
+  });
 }
