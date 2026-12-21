@@ -5,14 +5,31 @@ allprojects {
     }
 }
 
-rootProject.buildDir = "../build"
+def newBuildDir = rootProject.layout.buildDirectory.dir("../../build").get()
+rootProject.layout.buildDirectory.value(newBuildDir)
+
 subprojects {
-    project.buildDir = "${rootProject.buildDir}/${project.name}"
+    def newSubprojectBuildDir = newBuildDir.dir(project.name)
+    project.layout.buildDirectory.value(newSubprojectBuildDir)
+}
+// Tous les plugins compilent avec le même Android que l'appli : évite les erreurs
+// « requires ... to compile against version 36 or later » des plugins anciens.
+subprojects {
+    def forceCompileSdk = {
+        if (project.hasProperty("android") && project.name != "app") {
+            project.android.compileSdk = 37
+        }
+    }
+    if (project.state.executed) {
+        forceCompileSdk()
+    } else {
+        project.afterEvaluate { forceCompileSdk() }
+    }
 }
 subprojects {
     project.evaluationDependsOn(":app")
 }
 
 tasks.register("clean", Delete) {
-    delete rootProject.buildDir
+    delete rootProject.layout.buildDirectory
 }

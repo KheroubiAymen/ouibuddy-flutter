@@ -2,7 +2,7 @@ name: ouibuddy
 description: "A new Flutter project."
 publish_to: 'none'
 
-version: 1.0.14+21
+version: 1.0.15+23
 
 environment:
   sdk: ^3.6.1
@@ -11,33 +11,33 @@ dependencies:
   flutter:
     sdk: flutter
 
-  cupertino_icons: ^1.0.8
+  cupertino_icons: ^2.0.0
   webview_flutter: ^4.13.0
   webview_flutter_android: ^4.10.5
   url_launcher: ^6.2.5
   http: ^1.1.0
-  flutter_local_notifications: ^17.2.2
-  permission_handler: ^11.2.0
-  timezone: ^0.9.2
+  flutter_local_notifications: ^23.2.0
+  permission_handler: ^13.1.1
+  timezone: ^0.11.2
   video_player: ^2.9.2
 
   # garde ton import et ton code inchangés
-  flutter_timezone: ^3.0.1
+  flutter_timezone: ^5.1.1
   image_picker: ^1.0.4
-  file_picker: ^8.0.0
-  camera: ^0.10.5+5
+  file_picker: 10.3.10  # 11+ change l'API (FilePicker.platform)
   shared_preferences: ^2.3.2
-  flutter_pdfview: ^1.3.2
+  flutter_pdfview: 1.4.4  # 2.x exige Android 9 minimum
   path_provider: ^2.1.4
 
   # ✅ version pub.dev, compatible embedding v2 (aucun changement de code requis)
-  workmanager: ^0.9.0+3
+  workmanager: ^0.10.10
+  in_app_purchase: ^3.3.2
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  flutter_lints: ^5.0.0
-  flutter_launcher_icons: ^0.13.1
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
   flutter_native_splash: ^2.4.1
 
 flutter:

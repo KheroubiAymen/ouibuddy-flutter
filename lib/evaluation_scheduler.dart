@@ -81,7 +81,7 @@ class EvaluationScheduler {
 
     try {
       // Annuler l'ancien check quotidien s'il existe
-      await notifications.cancel(dailyCheckNotificationId);
+      await notifications.cancel(id: dailyCheckNotificationId);
 
       // Calculer la prochaine occurrence de 18h
       final now = tz.TZDateTime.now(tz.local);
@@ -102,11 +102,11 @@ class EvaluationScheduler {
       print('⏰ Programmation check quotidien pour: $scheduledDate');
 
       await notifications.zonedSchedule(
-        dailyCheckNotificationId,
-        '🔍 Vérification quotidienne',
-        'Recherche de nouvelles évaluations...',
-        scheduledDate,
-        const NotificationDetails(
+        id: dailyCheckNotificationId,
+        title: '🔍 Vérification quotidienne',
+        body: 'Recherche de nouvelles évaluations...',
+        scheduledDate: scheduledDate,
+        notificationDetails: const NotificationDetails(
           android: AndroidNotificationDetails(
             _dailyCheckChannelId,
             'Vérification quotidienne',
@@ -123,8 +123,6 @@ class EvaluationScheduler {
           ),
         ),
         androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
         matchDateTimeComponents: DateTimeComponents.time, // Répéter chaque jour
         payload: json.encode({
           'type': 'daily_check',
@@ -282,11 +280,11 @@ class EvaluationScheduler {
   ) async {
     try {
       await notifications.zonedSchedule(
-        notificationId,
-        title,
-        body,
-        scheduledDate,
-        NotificationDetails(
+        id: notificationId,
+        title: title,
+        body: body,
+        scheduledDate: scheduledDate,
+        notificationDetails: NotificationDetails(
           android: AndroidNotificationDetails(
             _reminderChannelId,
             'Rappels évaluations',
@@ -317,8 +315,6 @@ class EvaluationScheduler {
           ),
         ),
         androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
         payload: json.encode({
           'type': 'evaluation_reminder',
           'evaluation_id': evaluation.id,
@@ -374,9 +370,9 @@ class EvaluationScheduler {
         FlutterLocalNotificationsPlugin();
 
     try {
-      await notifications.cancel(reminder24hBaseId + evaluationId);
-      await notifications.cancel(reminder48hBaseId + evaluationId);
-      await notifications.cancel(reminder72hBaseId + evaluationId);
+      await notifications.cancel(id: reminder24hBaseId + evaluationId);
+      await notifications.cancel(id: reminder48hBaseId + evaluationId);
+      await notifications.cancel(id: reminder72hBaseId + evaluationId);
 
       print('✅ Rappels annulés pour évaluation $evaluationId');
     } catch (e) {
@@ -391,13 +387,13 @@ class EvaluationScheduler {
 
     try {
       // Annuler le check quotidien
-      await notifications.cancel(dailyCheckNotificationId);
+      await notifications.cancel(id: dailyCheckNotificationId);
 
       // Annuler tous les rappels (on peut optimiser en gardant une liste des IDs)
       for (int i = 0; i < 1000; i++) {
-        await notifications.cancel(reminder24hBaseId + i);
-        await notifications.cancel(reminder48hBaseId + i);
-        await notifications.cancel(reminder72hBaseId + i);
+        await notifications.cancel(id: reminder24hBaseId + i);
+        await notifications.cancel(id: reminder48hBaseId + i);
+        await notifications.cancel(id: reminder72hBaseId + i);
       }
 
       print('✅ Tous les rappels annulés');
@@ -464,11 +460,11 @@ class EvaluationScheduler {
           FlutterLocalNotificationsPlugin();
 
       await notifications.zonedSchedule(
-        9002,
-        '🧪 Test rappel programmé',
-        'Cette notification était programmée pour dans 2 minutes',
-        testDate,
-        const NotificationDetails(
+        id: 9002,
+        title: '🧪 Test rappel programmé',
+        body: 'Cette notification était programmée pour dans 2 minutes',
+        scheduledDate: testDate,
+        notificationDetails: const NotificationDetails(
           android: AndroidNotificationDetails(
             'test_channel',
             'Tests',
@@ -481,8 +477,6 @@ class EvaluationScheduler {
           ),
         ),
         androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
       );
 
       print('✅ Tests programmés : immédiat + 2 minutes');

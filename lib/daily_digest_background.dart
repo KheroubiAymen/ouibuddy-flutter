@@ -82,7 +82,7 @@ Future<void> _showDigestNotification({
   const init = InitializationSettings(
     android: AndroidInitializationSettings('@mipmap/ic_launcher'),
   );
-  await plugin.initialize(init);
+  await plugin.initialize(settings: init);
 
   final androidDetails = AndroidNotificationDetails(
     'evaluation_digest',
@@ -100,10 +100,10 @@ Future<void> _showDigestNotification({
   final details = NotificationDetails(android: androidDetails);
 
   await plugin.show(
-    9001, // id fixe => remplace la notif précédente
-    title,
-    bodyShort,
-    details,
+    id: 9001, // id fixe => remplace la notif précédente
+    title: title,
+    body: bodyShort,
+    notificationDetails: details,
   );
 }
 

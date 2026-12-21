@@ -34,7 +34,7 @@ class BackgroundNotificationService {
       // ✅ priorité: timezone du téléphone
       String? tzName;
       try {
-        tzName = await FlutterTimezone.getLocalTimezone();
+        tzName = (await FlutterTimezone.getLocalTimezone()).identifier;
       } catch (_) {
         tzName = null;
       }
@@ -66,7 +66,7 @@ class BackgroundNotificationService {
       );
 
       await _notifications.initialize(
-        initSettings,
+        settings: initSettings,
         onDidReceiveNotificationResponse: (resp) {
           debugPrint('🔔 Digest clicked payload=${resp.payload}');
         },
@@ -166,7 +166,7 @@ class BackgroundNotificationService {
 
   static Future<void> cancelDailyDigest() async {
     if (!_initialized) await initialize();
-    await _notifications.cancel(_digestNotificationId);
+    await _notifications.cancel(id: _digestNotificationId);
   }
 
   // ============================================================
@@ -180,7 +180,7 @@ class BackgroundNotificationService {
     Duration? debugDelay,
   }) async {
     // ✅ évite doublons
-    await _notifications.cancel(_digestNotificationId);
+    await _notifications.cancel(id: _digestNotificationId);
 
     final digest =
         _buildDigest(userName: userName, evaluations: urgentEvaluations);
@@ -241,14 +241,12 @@ class BackgroundNotificationService {
 
     try {
       await _notifications.zonedSchedule(
-        _digestNotificationId,
-        digest.title,
-        digest.body,
-        scheduled,
-        details,
+        id: _digestNotificationId,
+        title: digest.title,
+        body: digest.body,
+        scheduledDate: scheduled,
+        notificationDetails: details,
         androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
         matchDateTimeComponents: DateTimeComponents.time,
         payload: payload,
       );
@@ -257,14 +255,12 @@ class BackgroundNotificationService {
     } catch (e) {
       debugPrint('⚠️ exactAllowWhileIdle fail → fallback inexact: $e');
       await _notifications.zonedSchedule(
-        _digestNotificationId,
-        digest.title,
-        digest.body,
-        scheduled,
-        details,
+        id: _digestNotificationId,
+        title: digest.title,
+        body: digest.body,
+        scheduledDate: scheduled,
+        notificationDetails: details,
         androidScheduleMode: AndroidScheduleMode.inexact,
-        uiLocalNotificationDateInterpretation:
-            UILocalNotificationDateInterpretation.absoluteTime,
         matchDateTimeComponents: DateTimeComponents.time,
         payload: payload,
       );

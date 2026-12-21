@@ -36,7 +36,6 @@ class NotificationService {
       defaultPresentAlert: true,
       defaultPresentSound: true,
       defaultPresentBadge: true,
-      onDidReceiveLocalNotification: onDidReceiveLocalNotification,
     );
 
     const InitializationSettings initializationSettings =
@@ -46,7 +45,7 @@ class NotificationService {
     );
 
     await _notifications.initialize(
-      initializationSettings,
+      settings: initializationSettings,
       onDidReceiveNotificationResponse: _handleNotificationClick,
     );
 
@@ -224,10 +223,10 @@ class NotificationService {
       );
 
       await _notifications.show(
-        id,
-        title,
-        body,
-        details,
+        id: id,
+        title: title,
+        body: body,
+        notificationDetails: details,
         payload: payload,
       );
       print('✅ Notification locale affichée (id=$id)');
@@ -300,7 +299,7 @@ class NotificationService {
 
   static Future<void> cancelNotification(int id) async {
     try {
-      await _notifications.cancel(id);
+      await _notifications.cancel(id: id);
       print('✅ Notification $id annulée');
     } catch (e) {
       print('❌ Erreur annulation notification $id: $e');
@@ -390,14 +389,14 @@ class NotificationService {
       scheduled = scheduled.add(const Duration(days: 1));
     }
 
-    await _notifications.cancel(_dailyDigestBaseId + profileId);
+    await _notifications.cancel(id: _dailyDigestBaseId + profileId);
 
     await _notifications.zonedSchedule(
-      _dailyDigestBaseId + profileId,
-      built.title,
-      built.shortBody,
-      scheduled,
-      NotificationDetails(
+      id: _dailyDigestBaseId + profileId,
+      title: built.title,
+      body: built.shortBody,
+      scheduledDate: scheduled,
+      notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
           'ouibuddy_high_importance',
           'OuiBuddy Notifications',
@@ -425,8 +424,6 @@ class NotificationService {
         ),
       ),
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-      uiLocalNotificationDateInterpretation:
-          UILocalNotificationDateInterpretation.absoluteTime,
       payload: 'evaluation_digest:$profileId:${_formatDate(DateTime.now())}',
     );
 
