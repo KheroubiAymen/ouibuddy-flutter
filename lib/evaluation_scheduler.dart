@@ -191,7 +191,13 @@ class EvaluationScheduler {
     }
   }
 
-  // Programmer les rappels pour une évaluation (24h, 48h, 72h avant)
+  // Calcule la date du rappel : J-daysBefore à 18h heure locale
+  static tz.TZDateTime _reminderAt18h(tz.TZDateTime evalDate, int daysBefore) {
+    final day = evalDate.subtract(Duration(days: daysBefore));
+    return tz.TZDateTime(tz.local, day.year, day.month, day.day, 18, 0);
+  }
+
+  // Programmer les rappels pour une évaluation (J-1, J-2, J-3 à 18h local)
   static Future<bool> _scheduleRemindersForEvaluation(
       Evaluation evaluation) async {
     final FlutterLocalNotificationsPlugin notifications =
@@ -207,8 +213,8 @@ class EvaluationScheduler {
 
       int scheduledCount = 0;
 
-      // Rappel 72h avant (3 jours)
-      final reminder72h = evaluationDate.subtract(const Duration(hours: 72));
+      // Rappel J-3 à 18h
+      final reminder72h = _reminderAt18h(evaluationDate, 3);
       if (reminder72h.isAfter(now)) {
         await _scheduleReminderNotification(
           notifications,
@@ -220,11 +226,11 @@ class EvaluationScheduler {
           '72h',
         );
         scheduledCount++;
-        print('  ✅ Rappel 72h programmé pour: $reminder72h');
+        print('  ✅ Rappel J-3 programmé pour: $reminder72h');
       }
 
-      // Rappel 48h avant (2 jours)
-      final reminder48h = evaluationDate.subtract(const Duration(hours: 48));
+      // Rappel J-2 à 18h
+      final reminder48h = _reminderAt18h(evaluationDate, 2);
       if (reminder48h.isAfter(now)) {
         await _scheduleReminderNotification(
           notifications,
@@ -236,11 +242,11 @@ class EvaluationScheduler {
           '48h',
         );
         scheduledCount++;
-        print('  ✅ Rappel 48h programmé pour: $reminder48h');
+        print('  ✅ Rappel J-2 programmé pour: $reminder48h');
       }
 
-      // Rappel 24h avant (1 jour)
-      final reminder24h = evaluationDate.subtract(const Duration(hours: 24));
+      // Rappel J-1 à 18h
+      final reminder24h = _reminderAt18h(evaluationDate, 1);
       if (reminder24h.isAfter(now)) {
         await _scheduleReminderNotification(
           notifications,
@@ -252,7 +258,7 @@ class EvaluationScheduler {
           '24h',
         );
         scheduledCount++;
-        print('  ✅ Rappel 24h programmé pour: $reminder24h');
+        print('  ✅ Rappel J-1 programmé pour: $reminder24h');
       }
 
       print('  📊 $scheduledCount rappels programmés pour cette évaluation');
