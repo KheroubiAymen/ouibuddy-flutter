@@ -18,6 +18,7 @@ subprojects {
     def forceCompileSdk = {
         if (project.hasProperty("android") && project.name != "app") {
             project.android.compileSdk = 37
+            project.android.lint.checkReleaseBuilds = false
         }
     }
     if (project.state.executed) {

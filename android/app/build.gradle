@@ -47,6 +47,12 @@ android {
         }
     }
 
+    // Lint de publication désactivé : avec Java 17, l'outil lint d'AGP 9 plante
+    // (NoSuchMethodError List.removeLast). Sans effet sur l'appli produite.
+    lint {
+        checkReleaseBuilds false
+    }
+
     buildTypes {
         release {
             // Signature release (PAS debug)
