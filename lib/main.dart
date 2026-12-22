@@ -23,7 +23,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
-import 'permissions_bootstrap.dart';
+import 'store_billing.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:workmanager/workmanager.dart';
 import 'daily_digest_background.dart';
@@ -47,7 +47,12 @@ void main() async {
   // ✅ IMPORTANT: init timezone/device + channel + scheduler
   await BackgroundNotificationService.initialize();
 
-  await PermissionsBootstrap.askOnFirstLaunch();
+  // Plus de demande d'autorisations au premier lancement : la caméra et le micro
+  // sont demandés quand le site en a besoin, les notifications dans le funnel
+  // de l'appli (écran « On vous tient au courant ? ») ou après la connexion.
+
+  // Abonnements Google Play : valide les achats en attente (sinon remboursés).
+  StoreBilling.instance.start();
 
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     statusBarColor: Colors.transparent,
@@ -455,7 +460,16 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
     try {
       final bool enabled = await NotificationService.areNotificationsEnabled();
       setState(() => notificationsInitialized = enabled);
-      if (!enabled) _showNotificationPermissionDialog();
+      if (enabled) return;
+      // Funnel de l'appli : la question est posée par l'écran « notifications ».
+      final url = await controller.currentUrl() ?? '';
+      if (url.contains('/appli')) return;
+      if (await Permission.notification.isPermanentlyDenied) {
+        _showNotificationPermissionDialog();
+        return;
+      }
+      final granted = await NotificationService.requestPermissions();
+      if (mounted) setState(() => notificationsInitialized = granted);
     } catch (e) {
       setState(() => notificationsInitialized = false);
     }
@@ -537,6 +551,10 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
       },
     )
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..addJavaScriptChannel(
+        'BuddyApp',
+        onMessageReceived: (JavaScriptMessage msg) => _onBuddyAppMessage(msg.message),
+      )
       ..addJavaScriptChannel(
         'PdfBridge',
         onMessageReceived: (JavaScriptMessage msg) {
@@ -712,6 +730,14 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
                 return NavigationDecision.prevent;
               }
               return NavigationDecision.navigate;
+            }
+
+            // Inscription : dans l'appli, toujours le funnel de l'appli (paiement
+            // par Google Play), jamais la page d'accueil du site ni les funnels
+            // web (paiement par carte, interdit dans une appli des stores).
+            if (_isWebSignupUrl(url)) {
+              _loadFunnel();
+              return NavigationDecision.prevent;
             }
 
             if (!url.startsWith('https://ouibuddy.com')) {
@@ -1144,9 +1170,78 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
     );
   }
 
-  // ✅ URL avec cache-buster
-  void loadDirectUrl() => controller.loadRequest(Uri.parse(
-      'https://ouibuddy.com/?wv=${DateTime.now().millisecondsSinceEpoch}'));
+  // ✅ URL avec cache-buster. /appli : funnel de l'appli si personne n'est
+  // connecté ; le serveur renvoie directement vers Buddy sinon.
+  void loadDirectUrl() => _loadFunnel();
+
+  void _loadFunnel() => controller.loadRequest(Uri.parse(
+      'https://ouibuddy.com/appli?wv=${DateTime.now().millisecondsSinceEpoch}'));
+
+  /// Page d'accueil du site ou funnels d'inscription web (/inscription, /essai).
+  bool _isWebSignupUrl(String url) {
+    final u = Uri.tryParse(url);
+    if (u == null || u.host != 'ouibuddy.com') return false;
+    final path = u.path;
+    return path.isEmpty ||
+        path == '/' ||
+        path == '/inscription' ||
+        path.startsWith('/inscription/') ||
+        path == '/essai' ||
+        path.startsWith('/essai/');
+  }
+
+  // ====== Pont avec le funnel de l'appli (canal JavaScript « BuddyApp ») ======
+  // Messages de la page : { id, type, ... } (voir public/inscription/assets/js/
+  // app-hooks.js côté Laravel). Réponse : window.buddyApp.receive({ id, ok, ... }).
+  Future<void> _onBuddyAppMessage(String raw) async {
+    Map<String, dynamic> m;
+    try {
+      m = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    } catch (_) {
+      return;
+    }
+    final id = m['id'];
+    final store = StoreBilling.instance;
+    Map<String, dynamic> reply;
+    try {
+      switch (m['type']) {
+        case 'products':
+          reply = {'ok': true, 'items': await store.products()};
+          break;
+        case 'buy':
+          reply = await store.buy(
+            product: '${m['product']}',
+            basePlan: '${m['basePlan']}',
+            offer: m['offer'] as String?,
+          );
+          break;
+        case 'restore':
+          reply = await store.restore();
+          break;
+        case 'redeem':
+          await store.redeem();
+          reply = {'ok': true};
+          break;
+        case 'notif':
+          final granted = await NotificationService.requestPermissions();
+          if (mounted) setState(() => notificationsInitialized = granted);
+          reply = {'ok': true, 'granted': granted};
+          break;
+        default: // 'done' et messages inconnus
+          reply = {'ok': true};
+      }
+    } catch (e) {
+      debugPrint('BuddyApp ${m['type']}: $e');
+      reply = {'ok': false, 'error': 'Une erreur est survenue. Réessaie.'};
+    }
+    reply['id'] = id;
+    try {
+      await controller.runJavaScript(
+          'window.buddyApp && window.buddyApp.receive(${jsonEncode(reply)});');
+    } catch (e) {
+      debugPrint('BuddyApp réponse: $e');
+    }
+  }
 
   void reloadPage() {
     setState(() {

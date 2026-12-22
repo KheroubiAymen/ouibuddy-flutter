@@ -49,7 +49,8 @@ class NotificationService {
       onDidReceiveNotificationResponse: _handleNotificationClick,
     );
 
-    await _requestPermissions();
+    // L'autorisation n'est plus demandée ici, au démarrage : voir
+    // initializeNotifications (main.dart) et l'écran notifications du funnel.
     await _createNotificationChannel();
 
     // ⏰ Timezone locale (nécessaire pour 18:00)
@@ -67,32 +68,6 @@ class NotificationService {
     String? payload,
   ) async {
     print('📱 [iOS] Notification reçue: $title');
-  }
-
-  static Future<void> _requestPermissions() async {
-    try {
-      final status = await Permission.notification.status;
-      if (status.isDenied || status.isRestricted) {
-        final res = await Permission.notification.request();
-        print('🔐 Permission notification: $res');
-      }
-
-      if (Platform.isIOS) {
-        final IOSFlutterLocalNotificationsPlugin? iosImpl =
-            _notifications.resolvePlatformSpecificImplementation<
-                IOSFlutterLocalNotificationsPlugin>();
-        if (iosImpl != null) {
-          await iosImpl.requestPermissions(
-            alert: true,
-            badge: true,
-            sound: true,
-            critical: false,
-          );
-        }
-      }
-    } catch (e) {
-      print('❌ Erreur demande permissions: $e');
-    }
   }
 
   static Future<bool> areNotificationsEnabled() async {

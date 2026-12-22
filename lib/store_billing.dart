@@ -1,0 +1,215 @@
+// Abonnements Buddy par le store (Google Play ; App Store plus tard).
+//
+// La page du funnel (https://ouibuddy.com/appli) parle à l'appli par le canal
+// JavaScript « BuddyApp » (voir main.dart, _onBuddyAppMessage). Ici : prix,
+// achat, restauration et validation (« acknowledge ») des achats.
+//
+// Produits créés dans la Play Console :
+//   buddy_solo, buddy_famille
+//   forfaits de base : mensuel, annuel
+//   offres d'essai 7 jours : essai-7j (mensuel), essai-7j-an (annuel)
+// Google ne renvoie une offre d'essai qu'aux comptes qui y ont encore droit.
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:in_app_purchase/in_app_purchase.dart';
+import 'package:in_app_purchase_android/billing_client_wrappers.dart';
+import 'package:in_app_purchase_android/in_app_purchase_android.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+class StoreBilling {
+  StoreBilling._();
+  static final StoreBilling instance = StoreBilling._();
+
+  static const Set<String> productIds = {'buddy_solo', 'buddy_famille'};
+
+  final InAppPurchase _iap = InAppPurchase.instance;
+  StreamSubscription<List<PurchaseDetails>>? _sub;
+  List<ProductDetails> _products = [];
+  Completer<Map<String, dynamic>>? _buying;
+
+  /// À appeler au démarrage : écoute les achats (y compris ceux terminés
+  /// pendant que l'appli était fermée) et valide ceux qui ne le sont pas encore.
+  /// Un achat Google non validé sous 3 jours est remboursé automatiquement.
+  void start() {
+    if (_sub != null) return;
+    _sub = _iap.purchaseStream.listen(
+      _onPurchases,
+      onError: (Object e) {
+        debugPrint('StoreBilling: erreur du flux d\'achats: $e');
+        _finishBuy({'ok': false, 'error': 'L’achat n’a pas abouti. Réessaie.'});
+      },
+    );
+    if (Platform.isAndroid) {
+      _pastPurchases().catchError((Object e) {
+        debugPrint('StoreBilling: achats passés illisibles: $e');
+        return <PurchaseDetails>[];
+      });
+    }
+  }
+
+  /// Prix de chaque forfait, tels que le store les affiche (localisés).
+  Future<List<Map<String, dynamic>>> products() async {
+    if (!Platform.isAndroid) return [];
+    if (!await _iap.isAvailable()) return [];
+    final resp = await _iap.queryProductDetails(productIds);
+    if (resp.error != null) {
+      debugPrint('StoreBilling: produits: ${resp.error}');
+    }
+    _products = resp.productDetails;
+
+    final byPlan = <String, Map<String, dynamic>>{};
+    for (final p in _products.whereType<GooglePlayProductDetails>()) {
+      final o = _offer(p);
+      if (o == null || o.pricingPhases.isEmpty) continue;
+      // Dernière phase = prix normal (après l'éventuel essai gratuit).
+      final phase = o.pricingPhases.last;
+      final item = byPlan.putIfAbsent('${p.id}/${o.basePlanId}', () => {
+            'product': p.id,
+            'basePlan': o.basePlanId,
+            'price': phase.formattedPrice,
+            'micros': phase.priceAmountMicros,
+            'currency': phase.priceCurrencyCode,
+            'trial': false,
+          });
+      if (o.offerId != null && o.pricingPhases.any((ph) => ph.priceAmountMicros == 0)) {
+        item['trial'] = true;
+      }
+    }
+    return byPlan.values.toList();
+  }
+
+  /// Ouvre la fenêtre de paiement du store. Répond quand l'achat est fini.
+  Future<Map<String, dynamic>> buy({
+    required String product,
+    required String basePlan,
+    String? offer,
+  }) async {
+    if (!Platform.isAndroid) {
+      return {'ok': false, 'error': 'Bientôt disponible sur iPhone.'};
+    }
+    if (_buying != null) {
+      return {'ok': false, 'error': 'Un achat est déjà en cours.'};
+    }
+    if (_products.isEmpty) await products();
+
+    GooglePlayProductDetails? withOffer, plain;
+    for (final p in _products.whereType<GooglePlayProductDetails>()) {
+      final o = _offer(p);
+      if (p.id != product || o == null || o.basePlanId != basePlan) continue;
+      if (offer != null && o.offerId == offer) withOffer = p;
+      if (o.offerId == null) plain = p;
+    }
+    // Plus droit à l'essai : Google ne renvoie pas l'offre → forfait sans essai.
+    final chosen = withOffer ?? plain;
+    if (chosen == null) {
+      return {'ok': false, 'error': 'Cette formule n’est pas disponible pour le moment.'};
+    }
+
+    final done = Completer<Map<String, dynamic>>();
+    _buying = done;
+    try {
+      final started = await _iap.buyNonConsumable(
+        purchaseParam: GooglePlayPurchaseParam(
+          productDetails: chosen,
+          offerToken: chosen.offerToken,
+        ),
+      );
+      if (!started) {
+        _finishBuy({'ok': false, 'error': 'L’achat n’a pas pu démarrer. Réessaie.'});
+      }
+    } catch (e) {
+      debugPrint('StoreBilling: achat: $e');
+      _finishBuy({'ok': false, 'error': 'L’achat n’a pas pu démarrer. Réessaie.'});
+    }
+    return done.future;
+  }
+
+  /// « Restaurer mes achats » : abonnements Buddy actifs sur le compte du store.
+  Future<Map<String, dynamic>> restore() async {
+    if (!Platform.isAndroid) {
+      return {'ok': false, 'error': 'Bientôt disponible sur iPhone.'};
+    }
+    final list = await _pastPurchases();
+    final active = list.where((p) => productIds.contains(p.productID)).toList();
+    return {
+      'ok': true,
+      'active': active.isNotEmpty,
+      'purchases': active.map(purchaseJson).toList(),
+    };
+  }
+
+  /// « J'ai un code » : page « Utiliser un code » du Play Store.
+  Future<void> redeem() async {
+    if (Platform.isAndroid) {
+      await launchUrl(
+        Uri.parse('https://play.google.com/redeem'),
+        mode: LaunchMode.externalApplication,
+      );
+    }
+  }
+
+  static Map<String, dynamic> purchaseJson(PurchaseDetails p) => {
+        'product': p.productID,
+        'orderId': p.purchaseID,
+        'token': p.verificationData.serverVerificationData,
+        'store': Platform.isAndroid ? 'google' : 'apple',
+      };
+
+  // ---------------------------------------------------------------------------
+
+  SubscriptionOfferDetailsWrapper? _offer(GooglePlayProductDetails p) {
+    final i = p.subscriptionIndex;
+    final offers = p.productDetails.subscriptionOfferDetails;
+    if (i == null || offers == null || i >= offers.length) return null;
+    return offers[i];
+  }
+
+  Future<List<PurchaseDetails>> _pastPurchases() async {
+    final android = _iap.getPlatformAddition<InAppPurchaseAndroidPlatformAddition>();
+    final resp = await android.queryPastPurchases();
+    if (resp.error != null) {
+      debugPrint('StoreBilling: achats passés: ${resp.error}');
+    }
+    for (final p in resp.pastPurchases) {
+      if (p.pendingCompletePurchase) await _iap.completePurchase(p);
+    }
+    return resp.pastPurchases;
+  }
+
+  Future<void> _onPurchases(List<PurchaseDetails> list) async {
+    for (final p in list) {
+      switch (p.status) {
+        case PurchaseStatus.pending:
+          _finishBuy({
+            'ok': false,
+            'pending': true,
+            'error': 'Paiement en attente. Ton accès s’active dès que Google le valide.',
+          });
+          break;
+        case PurchaseStatus.purchased:
+        case PurchaseStatus.restored:
+          if (p.pendingCompletePurchase) await _iap.completePurchase(p);
+          _finishBuy({'ok': true, 'purchase': purchaseJson(p)});
+          break;
+        case PurchaseStatus.canceled:
+          if (p.pendingCompletePurchase) await _iap.completePurchase(p);
+          _finishBuy({'ok': false});
+          break;
+        case PurchaseStatus.error:
+          debugPrint('StoreBilling: achat refusé: ${p.error}');
+          if (p.pendingCompletePurchase) await _iap.completePurchase(p);
+          _finishBuy({'ok': false, 'error': 'L’achat n’a pas abouti. Réessaie.'});
+          break;
+      }
+    }
+  }
+
+  void _finishBuy(Map<String, dynamic> result) {
+    final c = _buying;
+    _buying = null;
+    if (c != null && !c.isCompleted) c.complete(result);
+  }
+}

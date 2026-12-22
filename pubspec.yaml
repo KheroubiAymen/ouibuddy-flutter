@@ -2,7 +2,7 @@ name: ouibuddy
 description: "A new Flutter project."
 publish_to: 'none'
 
-version: 1.0.15+23
+version: 1.0.16+24
 
 environment:
   sdk: ^3.6.1
@@ -32,6 +32,7 @@ dependencies:
   # ✅ version pub.dev, compatible embedding v2 (aucun changement de code requis)
   workmanager: ^0.10.10
   in_app_purchase: ^3.3.2
+  in_app_purchase_android: ^0.5.5
 
 dev_dependencies:
   flutter_test:
