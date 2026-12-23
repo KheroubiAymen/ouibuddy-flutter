@@ -460,16 +460,8 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
     try {
       final bool enabled = await NotificationService.areNotificationsEnabled();
       setState(() => notificationsInitialized = enabled);
-      if (enabled) return;
-      // Funnel de l'appli : la question est posée par l'écran « notifications ».
-      final url = await controller.currentUrl() ?? '';
-      if (url.contains('/appli')) return;
-      if (await Permission.notification.isPermanentlyDenied) {
-        _showNotificationPermissionDialog();
-        return;
-      }
-      final granted = await NotificationService.requestPermissions();
-      if (mounted) setState(() => notificationsInitialized = granted);
+      // Plus aucune demande au démarrage : la question est posée par l'écran
+      // « notifications » du funnel, ou après la connexion (_setupNotificationsOnce).
     } catch (e) {
       setState(() => notificationsInitialized = false);
     }

@@ -2,7 +2,7 @@ name: ouibuddy
 description: "A new Flutter project."
 publish_to: 'none'
 
-version: 1.0.18+26
+version: 1.0.19+27
 
 environment:
   sdk: ^3.6.1
