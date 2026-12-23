@@ -736,7 +736,15 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
             // par Google Play), jamais la page d'accueil du site ni les funnels
             // web (paiement par carte, interdit dans une appli des stores).
             if (_isWebSignupUrl(url)) {
-              _loadFunnel();
+              // Accueil du site → funnel de l'appli. Funnels web (paiement par
+              // carte) → offre de l'appli (/appli/offre : le funnel si personne
+              // n'est connecté, sinon l'offre du store pour ce compte).
+              final path = Uri.parse(url).path;
+              if (path.isEmpty || path == '/') {
+                _loadFunnel();
+              } else {
+                controller.loadRequest(Uri.parse('https://ouibuddy.com/appli/offre'));
+              }
               return NavigationDecision.prevent;
             }
 
@@ -768,7 +776,7 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
     }
 
     controller.clearCache();
-    loadDirectUrl();
+    _startWithAppUserAgent();
   }
 
   Future<Map<String, String>> _webCookiesHeaders() async {
@@ -1173,6 +1181,20 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
   // ✅ URL avec cache-buster. /appli : funnel de l'appli si personne n'est
   // connecté ; le serveur renvoie directement vers Buddy sinon.
   void loadDirectUrl() => _loadFunnel();
+
+  /// « BuddyApp » dans le user-agent : le site sait qu'il est dans l'appli
+  /// (pas de paiement par carte, offre du store à la place ; App\Support\AppClient).
+  Future<void> _startWithAppUserAgent() async {
+    try {
+      final ua = await controller.getUserAgent() ?? '';
+      if (!ua.contains('BuddyApp')) {
+        await controller.setUserAgent('$ua BuddyApp'.trim());
+      }
+    } catch (e) {
+      debugPrint('User-agent: $e');
+    }
+    loadDirectUrl();
+  }
 
   void _loadFunnel() => controller.loadRequest(Uri.parse(
       'https://ouibuddy.com/appli?wv=${DateTime.now().millisecondsSinceEpoch}'));
