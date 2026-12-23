@@ -1237,6 +1237,12 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
             offer: m['offer'] as String?,
           );
           break;
+        case 'upgrade':
+          reply = await store.upgrade(
+            product: '${m['product']}',
+            basePlan: '${m['basePlan']}',
+          );
+          break;
         case 'restore':
           reply = await store.restore();
           break;

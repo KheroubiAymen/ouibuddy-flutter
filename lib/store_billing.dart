@@ -146,6 +146,64 @@ class StoreBilling {
     return done.future;
   }
 
+  /// Changement de formule (Solo → Famille) depuis « Gérer mon abonnement ».
+  /// Google : remplace l'abonnement en cours tout de suite, le temps restant est
+  /// crédité (pas de paiement en plus aujourd'hui). Apple : même groupe
+  /// d'abonnements, l'App Store gère le changement tout seul.
+  Future<Map<String, dynamic>> upgrade({
+    required String product,
+    required String basePlan,
+  }) async {
+    if (_ios) return buy(product: product, basePlan: basePlan);
+    if (!Platform.isAndroid) {
+      return {'ok': false, 'error': 'Indisponible sur cet appareil.'};
+    }
+    if (_buying != null) {
+      return {'ok': false, 'error': 'Un achat est déjà en cours.'};
+    }
+    final old = (await _pastPurchases())
+        .whereType<GooglePlayPurchaseDetails>()
+        .where((p) => productIds.contains(p.productID) && p.productID != product)
+        .toList();
+    if (old.isEmpty) {
+      return {
+        'ok': false,
+        'error': 'Abonnement introuvable sur ce compte Google. Connecte-toi au Play Store avec le compte qui a payé.',
+      };
+    }
+    if (_products.isEmpty) await products();
+    GooglePlayProductDetails? chosen;
+    for (final p in _products.whereType<GooglePlayProductDetails>()) {
+      final o = _offer(p);
+      if (p.id == product && o != null && o.basePlanId == basePlan && o.offerId == null) chosen = p;
+    }
+    if (chosen == null) {
+      return {'ok': false, 'error': 'Cette formule n’est pas disponible pour le moment.'};
+    }
+
+    final done = Completer<Map<String, dynamic>>();
+    _buying = done;
+    try {
+      final started = await _iap.buyNonConsumable(
+        purchaseParam: GooglePlayPurchaseParam(
+          productDetails: chosen,
+          offerToken: chosen.offerToken,
+          changeSubscriptionParam: ChangeSubscriptionParam(
+            oldPurchaseDetails: old.first,
+            replacementMode: ReplacementMode.withTimeProration,
+          ),
+        ),
+      );
+      if (!started) {
+        _finishBuy({'ok': false, 'error': 'Le changement n’a pas pu démarrer. Réessaie.'});
+      }
+    } catch (e) {
+      debugPrint('StoreBilling: changement de formule: $e');
+      _finishBuy({'ok': false, 'error': 'Le changement n’a pas pu démarrer. Réessaie.'});
+    }
+    return done.future;
+  }
+
   /// « Restaurer mes achats » : abonnements Buddy actifs sur le compte du store.
   Future<Map<String, dynamic>> restore() async {
     if (_ios) return _appleRestore();
