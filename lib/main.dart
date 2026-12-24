@@ -1043,15 +1043,9 @@ class _WebViewPageState extends State<WebViewPage> with WidgetsBindingObserver {
       // ✅ helper: path -> file:// uri (important pour WebView)
       String toFileUri(String path) => Uri.file(path).toString();
 
-      // ✅ Android 13+ : permission photos (READ_MEDIA_IMAGES)
-      Future<bool> ensureGalleryPermission() async {
-        final p = await Permission.photos.request();
-        if (p.isGranted) return true;
-
-        // fallback Android < 13
-        final s = await Permission.storage.request();
-        return s.isGranted;
-      }
+      // image_picker ouvre le sélecteur de photos du système : aucune
+      // autorisation à demander (règle Google Play sur les photos et vidéos).
+      Future<bool> ensureGalleryPermission() async => true;
 
       // ✅ Caméra
       Future<bool> ensureCamera() async {

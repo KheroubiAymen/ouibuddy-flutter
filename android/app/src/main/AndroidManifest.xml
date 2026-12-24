@@ -14,9 +14,11 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
 
-    <!-- ✅ IMPORTANT: accès médias pour choisir une photo dans WebView -->
-    <!-- Android 13+ -->
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <!-- Photos : sélecteur de photos Android (aucune autorisation sur Android 13+).
+         Règle Google Play : pas de READ_MEDIA_IMAGES / READ_MEDIA_VIDEO, même via un plugin. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" tools:node="remove" />
 
     <!-- Android <= 12 (maxSdkVersion=32) -->
     <uses-permission
