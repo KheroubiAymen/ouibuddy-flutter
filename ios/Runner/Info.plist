@@ -47,7 +47,9 @@
 		<true/>
 		<!-- NOUVELLES PERMISSIONS AJOUTÉES -->
 		<!-- Permission appareil photo -->
-		<key>NSCameraUsageDescription</key>
+		<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>NSCameraUsageDescription</key>
 		<string>OuiBuddy souhaite accéder à votre appareil photo pour permettre la prise de photos et l'upload de documents visuels dans vos évaluations et travaux scolaires.</string>
 		<!-- Permission galerie photos -->
 		<key>NSPhotoLibraryUsageDescription</key>
