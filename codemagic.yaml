@@ -1,6 +1,9 @@
 # Construction de l'appli iPhone sur Codemagic (Mac dans le cloud) puis envoi sur TestFlight.
 # Dans Codemagic : Teams → Integrations → Developer Portal → clé « API App Store Connect »
 # enregistrée sous le nom « Buddy ASC » (rôle App Manager). Pas de Mac nécessaire.
+# Signature : Codemagic crée lui-même le certificat de distribution et le profil App Store.
+# Il lui faut une clé privée RSA, enregistrée dans Codemagic (Environment variables) :
+# variable CERTIFICATE_PRIVATE_KEY, groupe « ios_signing », cochée Secret.
 workflows:
   ios-testflight:
     name: iPhone → TestFlight
@@ -9,10 +12,10 @@ workflows:
     integrations:
       app_store_connect: Buddy ASC
     environment:
-      ios_signing:
-        distribution_type: app_store
-        bundle_identifier: com.ouibuddy.ouibuddy
+      groups:
+        - ios_signing
       vars:
+        BUNDLE_ID: com.ouibuddy.ouibuddy
         APP_STORE_APPLE_ID: 6746805515
       flutter: stable
       xcode: latest
@@ -22,6 +25,12 @@ workflows:
     scripts:
       - name: Signature (certificat et profil créés automatiquement)
         script: |
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" \
+            --type IOS_APP_STORE \
+            --certificate-key=@env:CERTIFICATE_PRIVATE_KEY \
+            --create
+          keychain add-certificates
           xcode-project use-profiles
       - name: Paquets Flutter
         script: |
